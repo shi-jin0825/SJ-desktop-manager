@@ -99,3 +99,20 @@ R = RADIUS        # 简写：r=R["md"]
 BORDER_W = 1          # 描边永远是 1px（物理像素，不随 DPI 放大，否则高分屏上像双线）
 FOCUS_W = px(2)       # 键盘焦点环宽度：自绘控件画在 Canvas 内部，预留同等 padding
 
+# ---- 抬升：阴影的模糊半径 / 下移量 / 浓度 ----
+# 结构件描边只能说明「这里有边界」，说明不了「离背景有多高」。抬升靠一层
+# 柔和的投影表达，三档对应三种语义：
+#   none 平面：磁贴静止态（一整屏 30 个磁贴都带阴影，网格会变脏）
+#   sm   卡片静止：白卡 / 统计卡，抬 1px
+#   md   hover：鼠标下的磁贴，抬 3px、浓度拉满
+# 模糊半径只留一档：tkinter 换半径要整张阴影重渲染，而「抬多高」用下移量
+# 和浓度就够表达了，视觉上也更像同一盏灯打下来的光。
+SHADOW_BLUR = px(8)
+SHADOW_MARGIN = SHADOW_BLUR   # 阴影图往四周扩出的余量，正好等于模糊半径
+ELEVATION = {
+    "none": (SHADOW_BLUR, 0, 0.0),          # (模糊, 下移, 浓度)
+    "sm": (SHADOW_BLUR, px(1), 0.85),
+    "md": (SHADOW_BLUR, px(3), 1.0),
+}
+ELEV = ELEVATION      # 简写：ELEV["md"]
+

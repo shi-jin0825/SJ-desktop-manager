@@ -86,7 +86,10 @@ PALETTE = {
         # 底槽不能复用 accent_soft：统计条直接画在画布上，而 accent_soft 与
         # 画布只差 1.01:1，0% 的行会整条看不见（实测截图确认）。
         "stat_bar_bg": "#d4dcee",
-        "shadow": "#c9d3e4",
+        # 阴影取「偏冷的深蓝灰」而不是浅灰：它是以 alpha 叠加的（见
+        # gui/elevation），浅灰叠上去几乎看不出来，深蓝灰才能在暖白画布上
+        # 压出一圈柔和的投影
+        "shadow": "#4a5670",
     },
     "dark": {
         # 深色不是把浅色反过来：卡片要比画布「更亮」才有抬升感，
@@ -142,7 +145,8 @@ PALETTE = {
         "scroll_thumb_active": "#566174",
         "stat_bar": "#7d95ff",
         "stat_bar_bg": "#2e3547",
-        "shadow": "#080a0e",
+        # 近黑底上阴影只能靠「更黑」表达深浅，再淡就等于没画
+        "shadow": "#05070b",
     },
 }
 

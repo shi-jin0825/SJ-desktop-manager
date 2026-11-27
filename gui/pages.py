@@ -17,7 +17,7 @@ from core.icons import icon_png
 from core import countdown as cd
 from core import hotkey
 from core.undo import UndoStack
-from gui import category_ops
+from gui import category_ops, elevation
 from gui.theme import (DEFAULT_THEME, THEMES, THEME_NAMES, get_theme, style_menu)
 from gui.fonts import font
 from gui.tokens import BAR_H, BTN_H_SM, FS, SP, px
@@ -37,7 +37,7 @@ TILE_PADX = px(8)
 TILE_PADY = px(8)
 ICON_SIZE = px(48)      # 磁贴图标基准尺寸（px）
 ICONS_PER_TICK = 6  # 每帧最多提取几个系统图标（懒加载，防止首屏卡顿）
-TILE_HOVER = px(6)      # 鼠标悬停时磁贴放大的像素数
+TILE_LIFT = px(2)       # 鼠标悬停时磁贴抬起的像素数（不是放大——放大要重排子控件）
 
 # 自适应缩放：窗口放大时磁贴跟着长大（以前只加列数，磁贴永远 96px）
 REF_GRID_W = px(640)    # 基准网格宽度：这个宽度下磁贴正好是基准尺寸
@@ -77,7 +77,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.14.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.14.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -338,7 +338,7 @@ class DesktopPage(BasePage):
         self.tile_w = TILE_SIZE
         self.tile_h = TILE_H
         self.icon_size = ICON_SIZE
-        self.tile_hover = TILE_HOVER
+        self.tile_lift = TILE_LIFT
         self.preview = FOLDER_PREVIEW
         self.preview_icon = PREVIEW_ICON
         self.preview_gap = PREVIEW_GAP
@@ -605,7 +605,7 @@ class DesktopPage(BasePage):
         self.tile_w = tile_w
         self.tile_h = int(round(TILE_H * s))
         self.icon_size = max(24, int(round(ICON_SIZE * s / 2.0)) * 2)
-        self.tile_hover = max(4, int(round(TILE_HOVER * s)))
+        self.tile_lift = max(2, int(round(TILE_LIFT * s)))
         self.preview = int(round(FOLDER_PREVIEW * s))
         self.preview_icon = max(8, int(round(PREVIEW_ICON * s)))
         self.preview_gap = max(1, int(round(PREVIEW_GAP * s)))
@@ -769,11 +769,20 @@ class DesktopPage(BasePage):
         return slot
 
     def _shadow(self, slot):
-        """磁贴下方那一层「淡阴影」，hover 时才显形。"""
-        sh = tk.Frame(slot, width=self.tile_w + self.tile_hover,
-                      bg=self.C["app_bg"],
-                      height=self.tile_h + self.tile_hover)
-        sh.place(relx=0.5, rely=0.5, anchor="center", y=3)
+        """磁贴背后那层软阴影：hover 时才显形（9-slice 渲染，见 gui/elevation）。
+
+        以前是 place 一块同尺寸的实心 Frame、hover 时涂成阴影色——没模糊、
+        没衰减，浅色下是一道硬边，深色下是一张黑纸。现在换成按磁贴尺寸生成
+        的带 alpha 的 PNG：模糊半径取 SHADOW_BLUR、平滑衰减，看起来真的像
+        「离桌面有一点高度」。
+
+        圆角暂时给 0：磁贴本体此刻还是直角的 tk.Button / 直角 Frame，阴影要是
+        圆的，四个角就会漏出一圈半透明的圆弧来。等磁贴 Canvas 化那一步，这里
+        和卡片一起改成 RADIUS["md"]。
+        """
+        sh = elevation.Shadow(slot, self.C, self.tile_w, self.tile_h,
+                              level="none", radius=0)
+        sh.mount(relx=0.5, rely=0.5, anchor="center")
         return sh
 
     def _mini_icon(self, path: str):
@@ -855,7 +864,7 @@ class DesktopPage(BasePage):
         popup = lambda e: menu.tk_popup(e.x_root, e.y_root)
         enter, leave = hover_card(frame, (canvas, label), c,
                                   c["folder_bg"], c["folder_bg_hover"],
-                                  grow=self.tile_hover, shadow=shadow, slot=slot)
+                                  lift=self.tile_lift, shadow=shadow)
         for w in (frame, canvas, label):
             w.bind("<Button-1>", open_cmd)
             w.bind("<Button-3>", popup)
@@ -919,7 +928,7 @@ class DesktopPage(BasePage):
         btn.bind("<Button-3>", lambda e, m=menu: m.tk_popup(e.x_root, e.y_root))
         btn.bind("<Button-1>", lambda e, p=item.path: self._on_tile_click(e, p))
         enter, leave = hover_card(btn, (), c, c["panel_bg"], c["panel_active"],
-                                  grow=self.tile_hover, shadow=shadow, slot=slot)
+                                  lift=self.tile_lift, shadow=shadow)
         btn.bind("<Enter>", enter)
         btn.bind("<Leave>", leave)
         # 排进图标加载队列（取不到系统图标时就一直用 emoji 占位）
@@ -1131,9 +1140,13 @@ class CategoriesPage(BasePage):
     def _card(self, category):
         c = self.C
         inner = [i for i in self.items if i.category == category]
-        card = tk.Frame(self.body, bg=c["card_bg"], highlightthickness=1,
-                        highlightbackground=c["divider"], padx=SP["md"], pady=SP["md"])
-        card.pack(fill="x", pady=SP["sm"])
+        # 卡片描边用 border（管边界）而不是 divider（管分隔）：后者 1.18:1
+        # 只够画一条线，撑不起一张卡片的外轮廓
+        holder, card = elevation.card(
+            self.body, c, level="sm", radius=0, bg=c["card_bg"],
+            highlightthickness=1, highlightbackground=c["border"],
+            padx=SP["md"], pady=SP["md"])
+        holder.pack(fill="x", pady=SP["xs"])
 
         # 左侧：2×2 图标预览
         pv = tk.Canvas(card, width=48, height=48, bg=c["card_bg"],
@@ -1223,9 +1236,13 @@ class StatsPage(BasePage):
         for idx, (num, label) in enumerate(
                 ((total, "桌面项目"), (done, "已归类"),
                  (total - done, "未归类"), (len(self.cfg.categories), "分类数"))):
-            card = tk.Frame(grid, bg=c["card"], highlightthickness=1,
-                            highlightbackground=c["border"], padx=SP["lg"], pady=SP["md"])
-            card.grid(row=0, column=idx, padx=SP["sm"], pady=SP["sm"], sticky="nsew")
+            holder, card = elevation.card(
+                grid, c, level="sm", radius=0,
+                bg=c["card"], highlightthickness=1,
+                highlightbackground=c["border"], padx=SP["lg"], pady=SP["md"])
+            # 卡片四周自带一圈阴影余量（elevation.MARGIN），间距交给它，不再叠 SP
+            holder.grid(row=0, column=idx, padx=SP["none"], pady=SP["none"],
+                        sticky="nsew")
             tk.Label(card, text=str(num), bg=c["card"], fg=c["accent"],
                      font=font(FS["xl"], "bold")).pack()
             tk.Label(card, text=label, bg=c["card"], fg=c["text_3"],
@@ -2112,9 +2129,13 @@ class CountdownPage(BasePage):
     def _plan_card(self, item):
         c = self.C
         done = bool(item.get("done"))
-        card = tk.Frame(self.body, bg=c["card_bg"], highlightthickness=1,
-                        highlightbackground=c["divider"], padx=SP["lg"], pady=SP["md"])
-        card.pack(fill="x", pady=SP["xs"])
+        # 拖拽排序时整个 holder 一起挪（见 _drag_start），所以 _plan_id 挂在
+        # holder 上：卡片被包了一层之后，body 的直接子控件已经是 holder 了。
+        holder, card = elevation.card(
+            self.body, c, level="sm", radius=0, bg=c["card_bg"],
+            highlightthickness=1, highlightbackground=c["border"],
+            padx=SP["lg"], pady=SP["md"])
+        holder.pack(fill="x", pady=SP["xs"])
 
         self._check_box(card, item).pack(side="left", anchor="n",
                                          padx=(SP["none"], SP["md"]))
@@ -2141,8 +2162,8 @@ class CountdownPage(BasePage):
 
         # 拖拽排序：按住卡片空白处（不是勾选框 / 按钮）上下拖动换位
         pid = item.get("id")
-        card._plan_id = pid
-        for w in (card, mid) + tuple(mid.winfo_children()):
+        holder._plan_id = pid
+        for w in (holder, card, mid) + tuple(mid.winfo_children()):
             w.bind("<Button-1>", lambda e, p=pid: self._drag_start(e, p))
             w.bind("<B1-Motion>", lambda e, p=pid: self._drag_move(e, p))
             w.bind("<ButtonRelease-1>", lambda e, p=pid: self._drag_drop(e, p))
@@ -2284,9 +2305,12 @@ class CountdownPage(BasePage):
         """置顶大卡：把最近的日子放大显示，起到提醒作用。"""
         c = self.C
         info = cd.describe(item)
-        card = tk.Frame(self.body, bg=c["card_bg"], highlightthickness=2,
-                        highlightbackground=c["accent"], padx=SP["lg"], pady=SP["lg"])
-        card.pack(fill="x", pady=(SP["sm"], SP["md"]))
+        # 置顶大卡：描边本身就是强调色，再叠一层抬升，它是这一页的「主物件」
+        holder, card = elevation.card(
+            self.body, c, level="md", radius=0, bg=c["card_bg"],
+            highlightthickness=2, highlightbackground=c["accent"],
+            padx=SP["lg"], pady=SP["lg"])
+        holder.pack(fill="x", pady=(SP["xs"], SP["sm"]))
 
         left = tk.Frame(card, bg=c["card_bg"])
         left.pack(side="left", fill="both", expand=True)
@@ -2310,9 +2334,11 @@ class CountdownPage(BasePage):
     def _card(self, item):
         c = self.C
         info = cd.describe(item)
-        card = tk.Frame(self.body, bg=c["card_bg"], highlightthickness=1,
-                        highlightbackground=c["divider"], padx=SP["lg"], pady=SP["md"])
-        card.pack(fill="x", pady=SP["sm"])
+        holder, card = elevation.card(
+            self.body, c, level="sm", radius=0, bg=c["card_bg"],
+            highlightthickness=1, highlightbackground=c["border"],
+            padx=SP["lg"], pady=SP["md"])
+        holder.pack(fill="x", pady=SP["xs"])
 
         num_color = c["accent"] if info["state"] != "past" else c["sidebar_muted"]
         left = tk.Frame(card, bg=c["card_bg"], width=118)

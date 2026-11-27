@@ -675,13 +675,19 @@ class RoundedCheck(tk.Frame):
             self.command()
 
 
-def hover_card(tile, children, c, base_bg, hover_bg, grow=6, shadow=None,
-               slot=None):
-    """给首页磁贴挂上 hover 动效：微微放大 + 淡阴影 + 底色高亮。
+def hover_card(tile, children, c, base_bg, hover_bg, lift=None, shadow=None):
+    """给首页磁贴挂上 hover 效果：底色高亮 + 抬升 + 阴影变重。
 
-    tile 必须放在固定尺寸的槽位里并 place 居中（这样放大时不会推动邻居）。
+    tile 必须放在固定尺寸的槽位里并 place 居中（这样抬升时不会推动邻居）。
     返回 (enter, leave) 两个回调，直接 bind 到 <Enter> / <Leave>。
+
+    以前这里是「放大 6px」：place_configure 改尺寸会让 Tk 重新布局磁贴里
+    的子控件（图标、文字全重画），整块闪一下，九宫格里相邻磁贴还会跟着抖。
+    抬升只改一个 y 坐标，不动任何布局，代价接近零，而且「离地多高」本来就是
+    靠阴影和下移量表达的，不是靠变大。
     """
+    lift = px(2) if lift is None else int(lift)
+
     def _paint(on):
         bg = hover_bg if on else base_bg
         try:
@@ -694,42 +700,34 @@ def hover_card(tile, children, c, base_bg, hover_bg, grow=6, shadow=None,
             except tk.TclError:
                 pass
 
-    def _resize(on):
-        """放大 / 还原。place 布局的磁贴要用 place_configure，
-        否则 place 里写死的 width 会盖住 configure(width=...)。"""
+    def _lift(on):
         try:
             info = tile.place_info() or {}
         except tk.TclError:
-            info = {}
-        try:
-            cur_w = int(float(info.get("width") or 0)) or tile.winfo_width()
-            cur_h = int(float(info.get("height") or 0)) or tile.winfo_height()
-            new_w, new_h = cur_w + (grow if on else -grow), cur_h + (grow if on else -grow)
-            if info:
-                tile.place_configure(width=new_w, height=new_h)
-            else:
-                tile.configure(width=new_w, height=new_h)
-        except (tk.TclError, ValueError):
-            pass
-
-    def _shadow(on):
-        if shadow is None:
             return
+        if not info:
+            return          # pack / grid 布局的控件不动，交给调用方自己处理
         try:
-            shadow.configure(bg=c.get("shadow", "#c3cbdc") if on
-                             else (slot or tile).cget("bg"))
+            tile.place_configure(y=(-lift if on else 0))
         except tk.TclError:
             pass
 
+    def _elev(level):
+        if shadow is not None:
+            try:
+                shadow.set(level)
+            except tk.TclError:
+                pass
+
     def enter(e=None):
-        _shadow(True)
-        _resize(True)
         _paint(True)
+        _lift(True)
+        _elev("md")
 
     def leave(e=None):
         _paint(False)
-        _resize(False)
-        _shadow(False)
+        _lift(False)
+        _elev("none")
     return enter, leave
 
 
