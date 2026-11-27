@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#技术架构与工程亮点)
-[![Version](https://img.shields.io/badge/version-v1.13.2-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.13.2)
+[![Version](https://img.shields.io/badge/version-v1.13.3-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.13.3)
 [![Tests](https://img.shields.io/badge/tests-62%20passing-success?style=flat-square)](#测试与持续集成)
 [![CI](https://img.shields.io/github/actions/workflow/status/shi-jin0825/SJ-desktop-manager/tests.yml?style=flat-square&label=CI)](https://github.com/shi-jin0825/SJ-desktop-manager/actions/workflows/tests.yml)
 [![Code Size](https://img.shields.io/badge/code%20size-~10.3k%20LOC-informational?style=flat-square)](#项目结构)
@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.13.2，累计 31 个版本，约 10,300 行 Python**，并配有 **62 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.13.3，累计 32 个版本，约 10,400 行 Python**，并配有 **62 项自动化测试** 与跨平台 CI。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -413,6 +413,10 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
+### v1.13.3 — 顶栏深浅色一键切换
+
+- 顶栏右上角新增主题切换按钮（浅色显示月亮 / 深色显示太阳），点一下立即整套切换并写入配置；同一入口绑定快捷键 `Ctrl+Shift+D`，任意页面可用；新增可复用的自绘图标按钮 `IconButton` 与零依赖 `Tooltip`。
+
 ### v1.13.2 — 设置页「AI 助手」对话窗口
 
 - 设置页新增「AI 助手」区块 +「打开对话」按钮，弹出独立对话窗口；聊天气泡、输入框、发送按钮与主界面同一套配色 / 控件风格，支持回车发送，请求走子线程不卡界面，断网 / 无 Key 友好兜底。
@@ -420,10 +424,6 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 ### v1.13.1 — 接入智谱 GLM 大模型（AI 对话）
 
 - 新增 `core/ai_client.py` 独立封装 `ask_ai`（默认 `glm-4-flash`）；`gui/app.py` 新增 `App.ask_momo` 子线程发请求 + 主线程回调；全链路异常兜底（未配 Key / 断网 / Key 无效 / 余额不足均不崩溃）；Key 走环境变量 `ZHIPU_API_KEY`。
-
-### v1.13.0 — 番茄钟 2.0：持久化 / 暂停恢复 / 休息阶段 + 数据闭环
-
-- 计时状态落盘、重启恢复、退出期间到点自动补签；秒级暂停 / 继续 + 顶栏常驻倒计时；专注 → 休息 → 下一轮多循环打通；到点提示音 + 任务栏闪烁 + 自动唤起；桌宠召唤持久化、气泡优先级仲裁；统计页新增「专注与计划」、设置页新增「数据管理」（导出 / 导入 / 清理）。
 
 > 完整版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -454,7 +454,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.13.2 across 31 releases, ~10,300 lines of Python, 62 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.13.3 across 32 releases, ~10,400 lines of Python, 62 automated tests**, and a cross-platform CI matrix.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 

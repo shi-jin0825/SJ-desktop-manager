@@ -29,7 +29,7 @@ from gui.tokens import (AVATAR, BTN_H, FS, NAV_H, NAV_H_MIN, NAV_H_SM,
 from gui.pages import PAGE_BY_KEY, DesktopPage, APP_VERSION
 from gui.navicons import IconLabel
 from gui.widgets import (center_window, fit_label, load_image_file, hline,
-                         ModernButton, RoundedEntry)
+                         IconButton, ModernButton, RoundedEntry)
 
 APP_TITLE = "墨墨桌面管理助手"
 # 窗口尺寸也随 DPI 缩放：字体在高分屏上被 Tk 放大，窗口、下限不同步的话
@@ -99,6 +99,9 @@ class App(tk.Tk):
         self._notify_load_status()
 
         self.bind("<F5>", self._on_f5)
+        # 深浅色快捷键：Windows 上按住 Shift 时的 keysym 是大写 D，两个都绑上
+        for seq in ("<Control-Shift-KeyPress-D>", "<Control-Shift-KeyPress-d>"):
+            self.bind(seq, self._on_theme_hotkey)
         self.bind_all("<MouseWheel>", self._on_wheel)
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self._init_hotkey()
@@ -316,6 +319,12 @@ class App(tk.Tk):
                                  fg=self.C["sidebar_muted"],
                                  font=font(FS["xs"]))
         self.page_sub.pack(side="left", padx=SP["xs"])
+        # 右上角：深浅色一键切换（先 pack 到 right 才贴最右，番茄钟排在它左边）
+        self.theme_btn = IconButton(
+            topbar, c=self.C, name=self._theme_icon(),
+            command=self.toggle_theme, bg=self.C["topbar_bg"],
+            tooltip=self._theme_tip())
+        self.theme_btn.pack(side="right", padx=(SP["none"], SP["xl"]))
         # 番茄钟常驻状态（右侧）：不召唤桌宠也能在任何页面看到剩余时间，
         # 点击直达时间管理页
         self._pomo_label = tk.Label(topbar, text="", bg=self.C["topbar_bg"],
@@ -757,6 +766,26 @@ class App(tk.Tk):
         self._build_sidebar()
 
     # ---------------- 主题 ----------------
+    # 按钮图标表达「点一下会切到哪儿」：浅色下显示月亮，深色下显示太阳
+    THEME_ICONS = {"light": "moon", "dark": "sun"}
+    THEME_HOTKEY_TIP = "Ctrl+Shift+D"
+
+    def _theme_icon(self) -> str:
+        return self.THEME_ICONS.get(self.theme_name, "moon")
+
+    def _theme_tip(self) -> str:
+        """顶栏按钮的悬停提示：说清楚切到哪一侧、快捷键是什么。"""
+        target = "浅色模式" if self.theme_name == "dark" else "深色模式"
+        return "切换到%s（%s）" % (target, self.THEME_HOTKEY_TIP)
+
+    def toggle_theme(self):
+        """一键切换深浅色：顶栏按钮与 Ctrl+Shift+D 共用这一个入口。"""
+        self._apply_theme("light" if self.theme_name == "dark" else "dark")
+
+    def _on_theme_hotkey(self, event=None):
+        self.toggle_theme()
+        return "break"
+
     def _apply_theme(self, name: str):
         """切换主题：更新配色、保存配置、重建整个界面。"""
         if name not in THEMES:

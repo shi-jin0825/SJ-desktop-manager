@@ -162,6 +162,28 @@ def _play(cv, s, color, w):
     _line(cv, [(8, 5.5), (18, 12), (8, 18.5), (8, 5.5)], s, color, w)
 
 
+def _sun(cv, s, color, w):
+    """太阳：圆盘 + 8 条放射短线（深色模式下「切到浅色」的入口图标）。"""
+    _oval(cv, 7.8, 7.8, 8.4, s, color, w)
+    for i in range(8):
+        a = math.radians(360.0 / 8 * i)
+        ca, sa = math.cos(a), math.sin(a)
+        _line(cv, [(12 + 6.9 * ca, 12 + 6.9 * sa),
+                   (12 + 9.7 * ca, 12 + 9.7 * sa)], s, color, w)
+
+
+def _moon(cv, s, color, w):
+    """月亮：两个等半径圆相减的弯月，缺口朝右上。
+
+    C1 的可见弧 + C2 的可见弧在交点处正好接上，两段 create_arc 就能画出
+    标准月牙轮廓——比手拼多边形点稳定，线宽也跟着统一。
+    """
+    cv.create_arc(3.5 * s + _OX, 4.8 * s + _OY, 19.5 * s + _OX, 20.8 * s + _OY,
+                  start=108, extent=222, style="arc", outline=color, width=w)
+    cv.create_arc(7.9 * s + _OX, 1.2 * s + _OY, 23.9 * s + _OX, 17.2 * s + _OY,
+                  start=150, extent=139, style="arc", outline=color, width=w)
+
+
 ICONS = {
     "home": _home,
     "grid": _grid,
@@ -179,6 +201,8 @@ ICONS = {
     "calendar": _calendar,
     "pause": _pause,
     "play": _play,
+    "sun": _sun,
+    "moon": _moon,
 }
 
 

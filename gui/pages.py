@@ -77,7 +77,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.13.2"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.13.3"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2461,6 +2461,10 @@ class SettingsPage(BasePage):
                           ("卡片", "card_bg"), ("强调", "accent")):
             tk.Label(chips, text=name, width=6, font=font(FS["xs"]),
                      bg=c[key], fg=c["text"], padx=SP["xs"], pady=SP["sm"]).pack(side="left", padx=SP["xs"])
+        tk.Label(self.body, text="顶栏右上角的月亮 / 太阳按钮可以随手切换；"
+                                 "键盘上按 Ctrl+Shift+D 也能切（立即生效并记住）。",
+                 bg=c["app_bg"], fg=c["sidebar_muted"],
+                 font=font(FS["xs"])).pack(anchor="w", pady=(SP["sm"], SP["none"]))
 
         self._section("首页磁贴尺寸")
         tile_row = tk.Frame(self.body, bg=c["app_bg"])

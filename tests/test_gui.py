@@ -149,5 +149,33 @@ class TileScaleTest(unittest.TestCase):
                            self._plan(640, "small")[0])
 
 
+@require_tk
+class ThemeToggleTest(unittest.TestCase):
+    """顶栏深浅色切换：图标跟着主题走，按钮能真的画出东西。"""
+
+    def test_icon_follows_theme(self):
+        """浅色显示月亮（点了变深色），深色显示太阳——图标不能反。"""
+        from gui.app import App
+        for theme, icon in (("light", "moon"), ("dark", "sun")):
+            stub = type("Stub", (), {"theme_name": theme,
+                                     "THEME_ICONS": App.THEME_ICONS})()
+            self.assertEqual(App._theme_icon(stub), icon, theme)
+
+    def test_icon_button_paints(self):
+        from gui.widgets import IconButton
+        from gui.theme import get_theme
+        root = _root()
+        btn = IconButton(root, c=get_theme("light"), name="moon",
+                         tooltip="切换到深色模式")
+        btn.update_idletasks()
+        kinds = {btn.type(i) for i in btn.find_all()}
+        self.assertIn("polygon", kinds)                 # 圆角底
+        self.assertTrue(kinds & {"arc", "line"})        # 图标笔触
+        btn.set_icon("sun")
+        btn.update_idletasks()
+        self.assertEqual(btn.name, "sun")
+        btn.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()

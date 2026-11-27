@@ -15,7 +15,7 @@ from tkinter import messagebox
 
 from gui.navicons import ICONS, IconLabel, draw_icon
 from gui import fonts
-from gui.tokens import BAR_H, BTN_H_LG, BTN_PAD, CHECKBOX, FS, SP, px
+from gui.tokens import BAR_H, BTN_H_LG, BTN_H_SM, BTN_PAD, CHECKBOX, FS, SP, px
 
 
 # ---- 颜色小工具（渐变按钮用）----
@@ -407,6 +407,163 @@ class ModernButton(tk.Canvas):
             rows.append("{" + " ".join(cells) + "}")
         img.put(" ".join(rows), (0, 0))
         return img
+
+
+class Tooltip:
+    """极简 tooltip：指针停留一会儿后，在控件下方弹一条深色提示。
+
+    项目坚守零第三方依赖，没有现成的浮层组件；这里用 overrideredirect 的
+    Toplevel 画一个小圆角条——不抢焦点、不进任务栏、鼠标一移开就销毁。
+    """
+
+    DELAY = 420          # 悬停多久才弹（毫秒）：太灵敏反而像界面在闪
+
+    def __init__(self, widget, text, c=None, delay=None):
+        self.widget = widget
+        self.text = text
+        self.C = dict(c or {})
+        self.delay = self.DELAY if delay is None else delay
+        self._job = None
+        self._win = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+        widget.bind("<Destroy>", self.hide, add="+")
+
+    def _schedule(self, _=None):
+        self._cancel()
+        try:
+            self._job = self.widget.after(self.delay, self.show)
+        except tk.TclError:
+            self._job = None
+
+    def _cancel(self):
+        if self._job is not None:
+            try:
+                self.widget.after_cancel(self._job)
+            except Exception:
+                pass
+            self._job = None
+
+    def show(self, _=None):
+        self._job = None
+        if self._win is not None or not self.text:
+            return
+        c = self.C
+        try:
+            win = tk.Toplevel(self.widget)
+            win.overrideredirect(True)
+            try:
+                win.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            win.configure(bg=c.get("text", "#333333"))
+            tk.Label(win, text=self.text, bg=c.get("text", "#333333"),
+                     fg=c.get("panel_bg", "#ffffff"), bd=0,
+                     font=fonts.font(FS["xs"]), padx=SP["sm"],
+                     pady=SP["xs"]).pack()
+            win.update_idletasks()
+            w = win.winfo_reqwidth()
+            # 贴在控件正下方并居中；贴到屏幕外面就往回收一点
+            x = self.widget.winfo_rootx() + \
+                (self.widget.winfo_width() - w) // 2
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + \
+                SP["xs"]
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            x = max(0, min(x, sw - w - SP["sm"]))
+            y = max(0, min(y, sh - SP["xl"]))
+            win.geometry("+%d+%d" % (x, y))
+            self._win = win
+        except tk.TclError:
+            self._win = None
+
+    def hide(self, _=None):
+        self._cancel()
+        win, self._win = self._win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+
+class IconButton(tk.Canvas):
+    """方 / 圆角图标按钮：自绘底色 + 线性图标 + hover 高亮 + 可选 tooltip。
+
+    给「顶栏右上角的深浅色切换」这类不在导航里的高频动作用：原生
+    tk.Button 是直角块 + 系统边框，和这套配色 / 圆角不搭；这里跟
+    ModernButton 一样用 Canvas 自绘，尺寸走 tokens。
+    """
+
+    def __init__(self, master, c, name, command=None, size=BTN_H_SM,
+                 icon_size=None, bg=None, tooltip=None, radius=None):
+        c = dict(c or {})
+        self.c = c
+        self.bg = bg or c.get("topbar_bg", "#ffffff")
+        self.name = name if name in ICONS else "gear"
+        self.size = int(size)
+        self.icon_size = int(icon_size or round(self.size * 0.56))
+        self.radius = int(self.size * 0.30 if radius is None else radius)
+        self.command = command
+        self._hover = False
+        self._pressed = False
+        super().__init__(master, width=self.size, height=self.size,
+                         bg=self.bg, highlightthickness=0, bd=0,
+                         cursor="hand2")
+        self._tip = Tooltip(self, tooltip, c) if tooltip else None
+        self._paint()
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: (self._set_hover(False),
+                                        self._set_pressed(False)))
+        self.bind("<ButtonPress-1>", lambda e: self._set_pressed(True))
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    # ---- 状态 ----
+    def _set_hover(self, on: bool):
+        if on != self._hover:
+            self._hover = on
+            self._paint()
+
+    def _set_pressed(self, on: bool):
+        if on != self._pressed:
+            self._pressed = on
+            self._paint()
+
+    def _on_release(self, _=None):
+        if not self._pressed:
+            return
+        self._pressed = False
+        self._paint()
+        # 松手时指针已移开就不触发（和原生按钮一致，避免误触）
+        if self._hover and self.command is not None:
+            self.command()
+
+    def set_icon(self, name: str):
+        if name in ICONS and name != self.name:
+            self.name = name
+            self._paint()
+
+    def set_tooltip(self, text: str):
+        if self._tip is not None:
+            self._tip.text = text
+
+    # ---- 绘制 ----
+    def _paint(self):
+        c = self.c
+        self.delete("all")
+        s = self.size
+        if self._hover:
+            fill = c.get("panel_active", "#e5e5ea")
+            if self._pressed:
+                fill = mix(fill, "#000000", 0.10)
+        else:
+            fill = c.get("panel_bg", "#ffffff")
+        rounded_rect(self, 0.5, 0.5, s - 0.5, s - 0.5, self.radius,
+                     fill=fill, outline=c.get("divider", "#e6e9f0"))
+        color = c.get("accent", "#4b6bfb") if self._hover \
+            else c.get("nav_icon", "#5a6478")
+        off = (s - self.icon_size) / 2.0
+        draw_icon(self, self.name, self.icon_size, color, off, off, clear=False)
 
 
 class RoundedEntry(tk.Canvas):
