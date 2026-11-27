@@ -453,6 +453,16 @@ class App(tk.Tk):
         """
         if getattr(self, "_user_done_label", None) is None:
             return
+        try:
+            alive = bool(self._user_done_label.winfo_exists())
+        except tk.TclError:
+            alive = False
+        if not alive:
+            # 换主题时整个外壳连侧栏一起重建，而页面里排队中的 relayout
+            # 回调可能在「旧标签已销毁、新标签还没挂上」的空隙里跑到这里，
+            # 直接 .config() 会抛 invalid command name。丢掉旧引用即可。
+            self._user_done_label = None
+            return
         done = sum(self.config_mgr.category_counts(items).values())
         text = f"已归类 {done} 项"
         self._user_done_label.config(text=text)
