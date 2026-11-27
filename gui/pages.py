@@ -77,7 +77,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.13.3"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.14.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -1223,12 +1223,12 @@ class StatsPage(BasePage):
         for idx, (num, label) in enumerate(
                 ((total, "桌面项目"), (done, "已归类"),
                  (total - done, "未归类"), (len(self.cfg.categories), "分类数"))):
-            card = tk.Frame(grid, bg=c["card_bg"], highlightthickness=1,
-                            highlightbackground=c["divider"], padx=SP["lg"], pady=SP["md"])
+            card = tk.Frame(grid, bg=c["card"], highlightthickness=1,
+                            highlightbackground=c["border"], padx=SP["lg"], pady=SP["md"])
             card.grid(row=0, column=idx, padx=SP["sm"], pady=SP["sm"], sticky="nsew")
-            tk.Label(card, text=str(num), bg=c["card_bg"], fg=c["accent"],
+            tk.Label(card, text=str(num), bg=c["card"], fg=c["accent"],
                      font=font(FS["xl"], "bold")).pack()
-            tk.Label(card, text=label, bg=c["card_bg"], fg=c["sidebar_muted"],
+            tk.Label(card, text=label, bg=c["card"], fg=c["text_3"],
                      font=font(FS["xs"])).pack()
 
         # 分类分布
@@ -2457,10 +2457,15 @@ class SettingsPage(BasePage):
                            command=self._pick_theme).pack(anchor="w", pady=SP["xs"])
         chips = tk.Frame(self.body, bg=c["app_bg"])
         chips.pack(anchor="w", pady=SP["sm"])
-        for name, key in (("背景", "app_bg"), ("磁贴", "panel_bg"),
-                          ("卡片", "card_bg"), ("强调", "accent")):
+        # 色板按新令牌取：旧写法里「磁贴」和「卡片」指向同一个白，四块有两块重样；
+        # 「选中」取 accent_soft（侧栏当前项、统计底槽都在用），比 subtle 更看得出色相
+        for name, key in (("背景", "canvas"), ("卡片", "card"),
+                          ("选中", "accent_soft"), ("强调", "accent")):
+            # 色板上的文字要跟着底色走：强调块是深底，必须用 accent_fg
+            # （text_1 压在上面只有 2.93:1，等于看不清）
             tk.Label(chips, text=name, width=6, font=font(FS["xs"]),
-                     bg=c[key], fg=c["text"], padx=SP["xs"], pady=SP["sm"]).pack(side="left", padx=SP["xs"])
+                     bg=c[key], fg=c["accent_fg"] if key == "accent" else c["text_1"],
+                     padx=SP["xs"], pady=SP["sm"]).pack(side="left", padx=SP["xs"])
         tk.Label(self.body, text="顶栏右上角的月亮 / 太阳按钮可以随手切换；"
                                  "键盘上按 Ctrl+Shift+D 也能切（立即生效并记住）。",
                  bg=c["app_bg"], fg=c["sidebar_muted"],
