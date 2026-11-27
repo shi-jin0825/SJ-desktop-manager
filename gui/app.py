@@ -29,7 +29,7 @@ from gui.tokens import (AVATAR, BTN_H, FS, NAV_H, NAV_H_MIN, NAV_H_SM,
 from gui.pages import PAGE_BY_KEY, DesktopPage, APP_VERSION
 from gui.navicons import IconLabel
 from gui.widgets import (center_window, fit_label, load_image_file, hline,
-                         IconButton, ModernButton, RoundedEntry)
+                         IconButton, ModernButton, RoundedEntry, Tooltip)
 
 APP_TITLE = "墨墨桌面管理助手"
 # 窗口尺寸也随 DPI 缩放：字体在高分屏上被 Tk 放大，窗口、下限不同步的话
@@ -79,6 +79,8 @@ class App(tk.Tk):
         self.query = ""             # 全局搜索关键字（空 = 不过滤）
         self.search_entry = None
         self._hidden = False        # 被全局热键隐藏
+        self._notice_text = ""      # 顶栏一次性告知（配置找回 / 重置），空 = 不显示
+        self._notice_detail = ""    # 悬停提示里的完整说明
         self.hk = hotkey.GlobalHotkey()
 
         try:
@@ -274,23 +276,41 @@ class App(tk.Tk):
             pass
 
     def _notify_load_status(self):
-        """配置层记录了"这次读取不顺利"时，明确告诉用户一次。
+        """配置层记录了"这次读取不顺利"时，告知用户一次。
 
-        load_status 之前只躺在 ConfigManager 里没人读 —— 用户看到的是
-        "分类怎么少了"，而不是"配置损坏已恢复"。
+        以前用 messagebox 模态弹窗，启动就被一个"确定"挡住；而 config.json
+        缺失 + .bak 还在时每次启动都会走到这条路，于是每次开都弹一遍。现在
+        改走顶栏小字：不打断操作、点一下跳设置页看详情，主题重建后仍在。
         """
         status = getattr(self.config_mgr, "load_status", "")
-        if not status:
-            return
         note = getattr(self.config_mgr, "status_note", "")
-        title = ("⚠ 配置已自动恢复" if status == "recovered"
-                 else "⚠ 配置已重置")
+        if not status:
+            # 无事故但值得说一声的情况（主文件缺失、已从备份找回）
+            quiet = getattr(self.config_mgr, "load_note", "")
+            if quiet:
+                self._show_notice("已从备份找回配置", quiet)
+            return
+        title = "配置已自动恢复" if status == "recovered" else "配置已重置为默认"
         tip = ("备份文件可以在程序目录下找到（config.json.bak）；"
                "损坏的原件没有删除，已改名保留。"
                if status == "recovered" else
                "建议先检查程序目录下的 config.json.corrupt-* 文件。")
-        self.after(300, lambda: messagebox.showwarning(
-            title, f"{note}\n\n{tip}", parent=self))
+        self._show_notice(title, "%s\n\n%s" % (note, tip))
+
+    def _show_notice(self, text: str, detail: str = ""):
+        """在顶栏挂一条可持续显示的提示（不弹窗、不抢焦点）。"""
+        self._notice_text, self._notice_detail = text, detail or text
+        label = getattr(self, "notice_label", None)
+        if label is None:
+            return
+        try:
+            label.config(text=text)
+            if not label.winfo_ismapped():
+                label.pack(side="left", padx=SP["md"])
+                label.bind("<Button-1>", lambda e: self._show_page("settings"))
+                Tooltip(label, self._notice_detail, c=self.C)
+        except tk.TclError:
+            pass
 
     def _set_icon(self):
         ico = os.path.join(ASSETS, "momo.ico")
@@ -319,6 +339,19 @@ class App(tk.Tk):
                                  fg=self.C["sidebar_muted"],
                                  font=font(FS["xs"]))
         self.page_sub.pack(side="left", padx=SP["xs"])
+        # 一次性告知（配置找回 / 重置）用顶栏小字，不弹模态框打断启动；
+        # 主题重建时会照 self._notice_text 自动还原。点一下去设置页看详情。
+        self.notice_label = tk.Label(topbar, text=self._notice_text,
+                                     bg=self.C["topbar_bg"],
+                                     fg=self.C["warn"],
+                                     font=font(FS["xs"]),
+                                     cursor="hand2")
+        if self._notice_text:
+            self.notice_label.pack(side="left", padx=SP["md"])
+            self.notice_label.bind("<Button-1>",
+                                   lambda e: self._show_page("settings"))
+            if self._notice_detail:
+                Tooltip(self.notice_label, self._notice_detail, c=self.C)
         # 右上角：深浅色一键切换（先 pack 到 right 才贴最右，番茄钟排在它左边）
         self.theme_btn = IconButton(
             topbar, c=self.C, name=self._theme_icon(),

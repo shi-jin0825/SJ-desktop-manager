@@ -90,12 +90,19 @@ class ConfigManager:
         # 加载结果说明："" 正常 / "recovered" 从备份恢复 / "reset" 已重置为默认
         self.load_status = ""
         self.status_note = ""
+        self.load_note = ""             # 无事故但值得一提的情况（如从备份找回）
+        self._resave_needed = False     # 读取走过兜底路径 → 读完立刻写回主文件
         self.save_error = ""            # 最近一次写盘失败的错误文本（"" = 正常）
         self.error_reporter = None      # App 挂的「写盘失败」通知回调
         self.unresolved_count = 0       # 归类 key 无法对应到当前桌面项的条数
         self.unresolved_note = ""       # 上一条的人类可读说明（供 UI 提示）
         self.data = self._load()
         self._migrate()
+        if self._resave_needed:
+            # 兜底路径捞出来的配置必须立刻落盘。否则主文件一直是缺的/坏的，
+            # 下次启动又会走一遍兜底 —— 用户看到的就是每次启动都来一遍提示。
+            self._resave_needed = False
+            self.save()
 
     def _migrate(self):
         """旧配置升级：把 assign_key_version 提到当前版本。"""
@@ -108,28 +115,42 @@ class ConfigManager:
 
     # ---------------- 读取 ----------------
     def _load(self) -> dict:
+        existed = os.path.isfile(self.path)
         data = _read_json(self.path)
         if data is not None:
             self.load_status = ""
             return self._fill(data)
 
-        # 主文件坏了 —— 先试备份
+        # 主文件读不出来 —— 先试备份
         bak = self.path + BAK_SUFFIX
         recovered = _read_json(bak)
         if recovered is not None:
-            self._quarantine()
-            self.load_status = "recovered"
-            self.status_note = ("config.json 读取失败，已自动从 config.json.bak 恢复；"
-                                "损坏的原件保留为 %s"
-                                % os.path.basename(self._corrupt_name()))
+            self._resave_needed = True
+            if existed:
+                # 主文件在、但坏了：这才是真的要告知用户的事故
+                kept = self._quarantine()
+                self.load_status = "recovered"
+                self.status_note = (
+                    "config.json 读取失败，已从 config.json.bak 恢复；" +
+                    ("损坏的原件保留为 %s" % os.path.basename(kept) if kept
+                     else "损坏的原件无法改名保留，已被覆盖。"))
+            else:
+                # 主文件压根不在（手动删过 / 上次隔离后没写回）：没有任何东西
+                # 坏，只是把备份里的数据接回来。以前这种情况被当成「损坏已恢复」
+                # 报警，于是只要 .bak 在、config.json 不在，每次启动都弹一次，
+                # 而且文案里的 corrupt-* 文件名是现编的 —— 那个文件从未产生。
+                self.load_status = ""
+                self.load_note = "已从 config.json.bak 找回上次的配置"
             return self._fill(recovered)
 
-        if os.path.isfile(self.path):
-            self._quarantine()
+        if existed:
+            kept = self._quarantine()
+            self._resave_needed = True
             self.load_status = "reset"
-            self.status_note = ("config.json 与备份都已损坏，已重置为默认配置；"
-                                "原件保留为 %s"
-                                % os.path.basename(self._corrupt_name()))
+            self.status_note = (
+                "config.json 与备份都已损坏，已重置为默认配置；" +
+                ("原件保留为 %s" % os.path.basename(kept) if kept
+                 else "损坏的原件无法改名保留，已被覆盖。"))
         else:
             self.load_status = ""      # 第一次用，本来就没有文件
         return self._fill({})
@@ -158,16 +179,27 @@ class ConfigManager:
     def _corrupt_name(self) -> str:
         return "%s.corrupt-%s" % (self.path, time.strftime("%Y%m%d-%H%M%S"))
 
-    def _quarantine(self):
-        """把读不出来的原件挪到一边，留给用户人工检查。"""
+    def _quarantine(self) -> str:
+        """把读不出来的原件挪到一边，留给用户人工检查。
+
+        返回实际保留的文件路径；没保住返回 ""（调用方据此决定文案能不能提
+        这个文件 —— 以前文案无条件说"已保留为 xxx"，文件其实没生成）。
+        """
         dest = self._corrupt_name()
+        n = 1
+        while os.path.exists(dest):      # 同一秒内连续两次隔离，别互相覆盖
+            dest = "%s-%d" % (self._corrupt_name(), n)
+            n += 1
         try:
             os.replace(self.path, dest)
+            return dest
         except OSError:
-            try:
-                os.remove(self.path)
-            except OSError:
-                pass
+            pass
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+        return ""
 
     # ---------------- 写入 ----------------
     # 写盘彻底失败（盘满 / 目录只读，比如 exe 被装进 Program Files）时不向上

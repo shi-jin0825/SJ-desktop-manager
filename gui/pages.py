@@ -2620,6 +2620,16 @@ class SettingsPage(BasePage):
                  bg=c["app_bg"], fg=c["sidebar_muted"],
                  font=font(FS["xs"]), justify="left",
                  anchor="w").pack(anchor="w")
+        # 上次启动的配置读取结果（顶栏那条提示的详情版，默认不显示）
+        cfg_status = (getattr(self.cfg, "status_note", "")
+                      if getattr(self.cfg, "load_status", "")
+                      else getattr(self.cfg, "load_note", ""))
+        if cfg_status:
+            tk.Label(self.body, text="⚠ " + cfg_status,
+                     bg=c["app_bg"], fg=c["warn"],
+                     font=font(FS["xs"]), justify="left",
+                     anchor="w", wraplength=520).pack(anchor="w",
+                                                      pady=(SP["sm"], SP["none"]))
 
         self._section("关于")
         tk.Label(self.body,

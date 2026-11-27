@@ -148,6 +148,42 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cm.load_status, "reset")
         self.assertEqual(cm.categories, ["工具", "办公", "娱乐"])
 
+    def test_missing_main_file_is_not_an_incident(self):
+        """主文件缺失 + .bak 还在 ≠ 配置损坏。
+
+        回归：以前这种状态被判成 "recovered" 并弹「配置已自动恢复」，
+        而恢复结果不落盘 → 下次启动主文件仍然缺失 → 每次启动都弹一遍。
+        """
+        cm = ConfigManager(self.path)
+        cm.add_category("重要分类")
+        cm.add_category("第二分类")        # 触发一次备份
+        os.remove(self.path)              # 只删主文件，.bak 留着
+        self.assertTrue(os.path.isfile(self.path + ".bak"))
+
+        cm2 = ConfigManager(self.path)
+        self.assertEqual(cm2.load_status, "")          # 不报警
+        self.assertIn("重要分类", cm2.categories)      # 但数据要回来
+        self.assertTrue(os.path.isfile(self.path))     # 立刻写回主文件
+        # 没有凭空造一个 corrupt-* 文件出来
+        self.assertFalse(any("corrupt-" in n for n in os.listdir(self.tmp)))
+
+        cm3 = ConfigManager(self.path)                 # 下次启动走正常路径
+        self.assertEqual(cm3.load_status, "")
+
+    def test_recovery_is_reported_once(self):
+        """真损坏只报一次：恢复后落盘，下次启动不再判定为损坏。"""
+        cm = ConfigManager(self.path)
+        cm.add_category("甲")
+        cm.add_category("乙")
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("{ 半截 json")
+        cm2 = ConfigManager(self.path)
+        self.assertEqual(cm2.load_status, "recovered")
+        self.assertTrue(os.path.isfile(self.path))     # 恢复结果已落盘
+        cm3 = ConfigManager(self.path)
+        self.assertEqual(cm3.load_status, "")
+        self.assertIn("甲", cm3.categories)
+
     @unittest.skipUnless(os.name == "nt",
                          "路径大小写与斜杠归一属 Windows 语义（normcase）")
     def test_assignment_key_is_path(self):
