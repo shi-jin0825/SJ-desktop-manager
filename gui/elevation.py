@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""9-slice 软阴影：给卡片和磁贴补上真正的「离地高度」。
+"""9-slice 软阴影与圆角底板：「离地高度」和「圆角」都从同一张图里出来。
 
 问题
 ----
@@ -7,8 +7,7 @@
 **同尺寸的实心 Frame**，hover 时把它的 bg 涂成阴影色。它没有模糊、没有
 衰减、没有圆角，本质上只是「一张往右下挪了 3px 的卡片」：浅色下是一道硬边，
 深色下是一张黑纸，看着像控件重影，而不是离背景有高度。而结构件的 1px 描边
-只能说明「这里有边界」，说明不了「浮在上面」——这就是「卡片没有抬升感」
-的直接原因。
+只能说明「这里有边界」，说明不了「浮在上面」。
 
 做法
 ----
@@ -16,7 +15,13 @@ tkinter 没有阴影、没有高斯模糊、也不能拉伸图片，唯一可行
 带 alpha 的 PNG（项目本来就有 core/icons.png_from_rgba() 这个纯标准库编码器）：
 
     圆角矩形的有符号距离场（SDF）→ 边界外的 alpha 平滑衰减 → RGBA 像素流
-    → PNG → tk.PhotoImage（Tk 8.6 支持 alpha）→ 贴到 Label 上做真透明叠加
+    → PNG → tk.PhotoImage（Tk 8.6 支持 alpha）→ 画在 Canvas 上做真透明叠加
+
+**阴影、表面、描边画在同一张图里**，三者共用同一个圆角半径和同一个原点。
+这是「同心圆角」唯一可靠的做法：分两三次画，任何一次取整误差都会让阴影的
+弧和卡片的弧错开半个像素，拐角处就露出一道不齐的边。同理，投影的下移量
+也是在距离场里给的（只挪阴影、不挪表面），表面永远压在原位，内容不会跟着
+阴影跑。
 
 9-slice 在这里是**算法**而不是控件：阴影的 alpha 只取决于「离边界多远」，
 所以四角算一次 p×p 的角块，四条边直接复制角块的中线、中心填实心，拼出任
@@ -31,17 +36,17 @@ import math
 import tkinter as tk
 
 from core.icons import png_from_rgba
-from gui.tokens import ELEV, SHADOW_MARGIN
+from gui.tokens import BORDER_W, ELEV, RADIUS, SHADOW_MARGIN, SP
 
-MARGIN = SHADOW_MARGIN          # 阴影图往四周扩出的余量（= 模糊半径）
+MARGIN = SHADOW_MARGIN          # 图像往四周扩出的余量（≥ 模糊扩散宽度 + 下移量）
 
 # 峰值不透明度：浅色底子本来就亮，阴影要淡（重了像脏）；深色底子近黑，
 # 淡阴影等于没有，必须压到 0.5 以上才看得出「离地」。
 _PEAK = {"light": 0.30, "dark": 0.62}
 
-_patches = {}    # (radius, blur, margin) -> 角块 alpha 行（bytes 列表）
-_pngs = {}       # (w, h, radius, blur, color, peak) -> PNG 字节
-_photos = {}     # (interp, 同上) -> PhotoImage
+_cache_rows = {}    # (圆角, 模糊, 余量, 填色, 描边, 阴影色, 峰值, 下移, 描边宽) -> 角块
+_pngs = {}          # 同上去掉余量、加上尺寸 -> PNG 字节
+_photos = {}        # 同上再加解释器地址 -> PhotoImage
 
 
 # ---------------------------------------------------------------- 基础色计算
@@ -63,7 +68,9 @@ def peak_alpha(c: dict) -> float:
     return _PEAK["dark"] if luminance(c.get("canvas", "#ffffff")) < 0.35 else _PEAK["light"]
 
 
-def _rgb(color: str):
+def _rgb(color):
+    if isinstance(color, tuple):
+        return color
     h = (color or "#000000").lstrip("#")
     if len(h) == 3:
         h = "".join(ch * 2 for ch in h)
@@ -73,8 +80,19 @@ def _rgb(color: str):
         return (0, 0, 0)
 
 
+# ---------------------------------------------------------------- 距离场 → 像素
+def _sdf(gx: float, gy: float, radius: int) -> float:
+    """圆角矩形的有符号距离场。
+
+    入参是「到圆角圆心的位移」，所以左上角块里 gx/gy 都取正方向；
+    矩形内侧为负、外侧为正，radius=0 时自动退化成直角矩形。
+    """
+    return (min(max(gx, gy), 0.0)
+            + math.hypot(max(gx, 0.0), max(gy, 0.0)) - radius)
+
+
 def _alpha(d: float, blur: float) -> int:
-    """有符号距离 → alpha：边界上取半透明，往里模糊半径的一半就全实。"""
+    """有符号距离 → 覆盖度：边界上取半透明，往里 blur/2 就全实、往外 blur/2 归零。"""
     t = (d + blur / 2.0) / blur
     if t <= 0.0:
         return 255
@@ -84,44 +102,80 @@ def _alpha(d: float, blur: float) -> int:
     return int(255 * u * u * (3.0 - 2.0 * u))      # smoothstep，边缘没有硬折线
 
 
-# ---------------------------------------------------------------- 角块与拼装
-def _patch(radius: int, blur: int, margin: int):
-    """左上角 p×p 的 alpha 块。
+def _blend(d, d_sh, blur, fill, border, shadow, peak, bw):
+    """一个像素的最终 RGBA：阴影打底，表面（含 1px 描边）压在上面。
 
-    坐标系里矩形的左上角落在 (margin, margin)、圆角圆心在
-    (margin + radius, margin + radius)，所以这一小块同时覆盖了「圆角」和
-    它外面的模糊过渡带 ——— 四条边和中心都能从中取。
-
-    p 要一路伸到「已经完全不透明」为止（模糊半径的一半 + 1）：不够深的话
-    角块最后一格还没饱和，拼出来的中心就是半透明的，整张阴影会发灰。
+    fill 为 None 时只出阴影（磁贴外侧那层透明投影用这条路径）。
     """
-    key = (int(radius), int(blur), int(margin))
-    hit = _patches.get(key)
+    a_bg = peak * _alpha(d_sh, blur) / 65025.0        # peak 与 alpha 都是 0..255
+    if fill is None:
+        return (shadow[0], shadow[1], shadow[2], int(round(a_bg * 255)))
+    cov = 0.5 - d                                     # 表面覆盖率：内侧大于 0
+    if cov <= 0.0:
+        return (shadow[0], shadow[1], shadow[2], int(round(a_bg * 255)))
+    fg = border if (border is not None and d > -bw) else fill
+    if cov >= 1.0:
+        return (fg[0], fg[1], fg[2], 255)
+    # 边缘 1px 的抗锯齿带：把表面按覆盖率压到阴影上
+    a = cov + a_bg * (1.0 - cov)
+    if a <= 0.0:
+        return (0, 0, 0, 0)
+    w_sh = a_bg * (1.0 - cov) / a
+    w_fg = cov / a
+    return (int(round(fg[0] * w_fg + shadow[0] * w_sh)),
+            int(round(fg[1] * w_fg + shadow[1] * w_sh)),
+            int(round(fg[2] * w_fg + shadow[2] * w_sh)),
+            int(round(a * 255)))
+
+
+# ---------------------------------------------------------------- 角块与拼装
+def _rows(radius, blur, margin, fill, border, shadow, peak, dy, bw):
+    """左上角 p×p 的 RGBA 角块。
+
+    坐标系里表面的左上角落在 (margin, margin)、圆角圆心在
+    (margin + radius, margin + radius)，所以这一小块同时覆盖了「圆角」和
+    它外面的模糊过渡带 —— 四条边和中心都能从中取。
+
+    p 要一路伸到「已经完全不透明」为止（圆角与模糊深度取大者 +2）：不够深
+    的话角块最后一格还没饱和，拼出来的中心就是半透明的，整张底板会发灰。
+    """
+    key = (int(radius), int(blur), int(margin), fill, border, shadow,
+           int(peak), int(dy), int(bw))
+    hit = _cache_rows.get(key)
     if hit is not None:
         return hit
-    radius, blur, margin = key
-    blur = max(1, blur)
-    deep = max(radius, blur // 2 + 1)          # 圆角半径 与 模糊深度 取大者
-    p = margin + deep + 2
+    radius, blur, margin, peak, dy, bw = (int(radius), max(1, int(blur)),
+                                          int(margin), int(peak), int(dy), int(bw))
+    fill, border, shadow = _rgb(fill) if fill else None, \
+        _rgb(border) if border else None, _rgb(shadow)
+    deep = max(radius, blur // 2 + 1) + 2         # 圆角半径 与 模糊深度 取大者
+    p = margin + deep
     cx = margin + radius
     rows = []
     for y in range(p):
-        row = bytearray(p)
-        gy = cx - (y + 0.5)                    # 到圆角圆心的纵向距离
+        gy = cx - (y + 0.5)                       # 到圆角圆心的纵向距离
+        gy_sh = gy + dy                           # 阴影整体下移 dy
+        row = bytearray()
         for x in range(p):
             gx = cx - (x + 0.5)
-            # 圆角矩形的标准距离场（radius=0 时自动退化成直角矩形）
-            d = (min(max(gx, gy), 0.0)
-                 + math.hypot(max(gx, 0.0), max(gy, 0.0)) - radius)
-            row[x] = _alpha(d, blur)
+            row += bytes(_blend(_sdf(gx, gy, radius), _sdf(gx, gy_sh, radius),
+                                blur, fill, border, shadow, peak, bw))
         rows.append(bytes(row))
-    _patches[key] = rows
+    _cache_rows[key] = rows
     return rows
 
 
-def _rgba_direct(w, h, radius, blur, margin, color, peak):
+def _reverse_px(row: bytes) -> bytes:
+    """按 4 字节一个像素整体倒序（直接 row[::-1] 会把 RGBA 拆散）。"""
+    return b"".join(row[i - 4:i] for i in range(len(row), 0, -4))
+
+
+def _rgba_direct(w, h, radius, blur, margin, color, peak,
+                 fill=None, border=None, bw=BORDER_W, dy=0):
     """小尺寸兜底：整体不够放两个角块时，老老实实逐像素算圆角矩形 SDF。"""
-    r, g, b = _rgb(color)
+    shadow = _rgb(color)
+    fill = _rgb(fill) if fill else None
+    border = _rgb(border) if border else None
     blur = max(1, blur)
     W, H = w + 2 * margin, h + 2 * margin
     hw, hh = w / 2.0, h / 2.0
@@ -129,67 +183,67 @@ def _rgba_direct(w, h, radius, blur, margin, color, peak):
     for y in range(H):
         py = y + 0.5 - margin
         qy = abs(py - hh) - (hh - radius)
+        qy_sh = abs(py - dy - hh) - (hh - radius)
         for x in range(W):
-            px_ = x + 0.5 - margin
-            qx = abs(px_ - hw) - (hw - radius)
-            d = (min(max(qx, qy), 0.0)
-                 + math.hypot(max(qx, 0.0), max(qy, 0.0)) - radius)
-            out += bytes((r, g, b, _alpha(d, blur) * peak // 255))
+            qx = abs(x + 0.5 - margin - hw) - (hw - radius)
+            d = min(max(qx, qy), 0.0) + math.hypot(max(qx, 0.0), max(qy, 0.0)) - radius
+            d_sh = (min(max(qx, qy_sh), 0.0)
+                    + math.hypot(max(qx, 0.0), max(qy_sh, 0.0)) - radius)
+            out += bytes(_blend(d, d_sh, blur, fill, border, shadow, peak, bw))
     return bytes(out)
 
 
-def _rgba(w, h, radius, blur, margin, color, peak):
+def _rgba(w, h, radius, blur, margin, color, peak,
+          fill=None, border=None, bw=BORDER_W, dy=0):
     """9-slice 拼装：四角用角块、四条边复制角块中线、中心实心。"""
-    rows = _patch(radius, blur, margin)
+    rows = _rows(radius, blur, margin, fill, border, color, peak, dy, bw)
+    # 底座（下移 dy）不是上下对称的，所以底边不能直接镜像顶边：镜像会把
+    # 「阴影往下挪」翻成「往上挪」，卡片下面那条影就跑到上面去了。
+    # 底边等于把整张图上下翻过来之后看到的顶边，也就是 dy 取反的那套角块。
+    rows_bottom = rows if not dy else _rows(radius, blur, margin, fill, border,
+                                            color, peak, -dy, bw)
     p = len(rows)
     W, H = w + 2 * margin, h + 2 * margin
     if W < 2 * p or H < 2 * p:
-        return _rgba_direct(w, h, radius, blur, margin, color, peak)
-
-    r, g, b = _rgb(color)
-    lut = [bytes((r, g, b, a * peak // 255)) for a in range(256)]
-    mid = rows[p - 1]
-
+        return _rgba_direct(w, h, radius, blur, margin, color, peak, fill, border, bw, dy)
     out = []
     for y in range(H):
         if y < p:
-            row = rows[y]
+            row = rows[y]                 # 顶边：取角块对应的那一行
         elif y >= H - p:
-            row = rows[H - 1 - y]
+            row = rows_bottom[H - 1 - y]  # 底边：镜像（用 dy 取反的一套）
         else:
-            row = mid
-        # 横向同样三段：左角块 / 拉伸的中段（本行最右一列的值）/ 镜像的右角块
-        seg = bytes((row[p - 1],)) * (W - 2 * p)
-        line = row + seg + row[::-1]
-        out.append(b"".join([lut[a] for a in line]))
+            row = rows[p - 1]             # 中段：完全在表面内部，横向拉通
+        # 横向三段：左角块 / 本行最右一列拉通 / 镜像的右角块。
+        # 中段那截必须取**本行**的值：取中心行的话，顶部和底部的行会被
+        # 填成表面的实心色，顶上那条阴影就整条没了。
+        out.append(row + row[-4:] * (W - 2 * p) + _reverse_px(row))
     return b"".join(out)
 
 
 # ---------------------------------------------------------------- 缓存入口
-def shadow_png(w: int, h: int, radius: int = 0, blur: int = None,
-               color: str = "#000000", peak: int = None):
-    """生成（或从缓存取）阴影 PNG。尺寸是**控件**尺寸，图会多出 MARGIN 的余量。"""
-    blur = MARGIN if blur is None else blur
-    peak = 56 if peak is None else peak
-    w, h = max(1, int(w)), max(1, int(h))
-    key = (w, h, int(radius), int(blur), color, int(peak))
+def _cached_png(w, h, radius, blur, color, peak, fill, border, bw, dy,
+                margin=MARGIN):
+    key = (w, h, int(radius), int(blur), color, int(peak),
+           fill, border, int(bw), int(dy), int(margin))
     hit = _pngs.get(key)
     if hit is None:
-        hit = png_from_rgba(_rgba(w, h, int(radius), int(blur), MARGIN, color, int(peak)),
-                            w + 2 * MARGIN, h + 2 * MARGIN)
+        hit = png_from_rgba(
+            _rgba(w, h, int(radius), int(blur), int(margin), color, int(peak),
+                  fill, border, int(bw), int(dy)),
+            w + 2 * margin, h + 2 * margin)
         _pngs[key] = hit
     return hit
 
 
-def shadow_photo(master, w, h, radius=0, blur=None, color="#000000", peak=None):
-    """阴影 PNG → PhotoImage（同一进程内同尺寸只解码一次，30 个磁贴共用一张）。"""
-    blur = MARGIN if blur is None else blur
-    peak = 56 if peak is None else peak
-    w, h = max(1, int(w)), max(1, int(h))
-    key = (master.tk.interpaddr(), w, h, int(radius), int(blur), color, int(peak))
+def _cached_photo(master, w, h, radius, blur, color, peak, fill, border, bw, dy,
+                  margin=MARGIN):
+    key = (master.tk.interpaddr(), w, h, int(radius), int(blur), color, int(peak),
+           fill, border, int(bw), int(dy), int(margin))
     hit = _photos.get(key)
     if hit is None:
-        png = shadow_png(w, h, radius, blur, color, peak)
+        png = _cached_png(w, h, radius, blur, color, peak, fill, border, bw, dy,
+                          margin)
         try:
             hit = tk.PhotoImage(master=master,
                                 data=base64.b64encode(png).decode("ascii"))
@@ -197,6 +251,44 @@ def shadow_photo(master, w, h, radius=0, blur=None, color="#000000", peak=None):
             return None
         _photos[key] = hit
     return hit
+
+
+def shadow_png(w: int, h: int, radius: int = 0, blur: int = None,
+               color: str = "#000000", peak: int = None, margin: int = None):
+    """只要阴影、不要表面的 PNG（磁贴外侧那层投影）。
+
+    尺寸是**控件**尺寸，图会多出 margin（默认 MARGIN）的余量。
+    margin 可以小于默认值：磁贴的槽位只留了 TILE_PADX 的边，阴影图比槽大
+    就会被父窗口裁掉一圈，边缘出现一条硬切口。
+    """
+    margin = MARGIN if margin is None else int(margin)
+    blur = margin * 2 if blur is None else blur
+    peak = 56 if peak is None else peak
+    w, h = max(1, int(w)), max(1, int(h))
+    return _cached_png(w, h, radius, blur, color, peak, None, None, BORDER_W, 0,
+                       margin)
+
+
+def shadow_photo(master, w, h, radius=0, blur=None, color="#000000", peak=None,
+                 margin=None):
+    """阴影 PNG → PhotoImage（同一进程内同尺寸只解码一次，30 个磁贴共用一张）。"""
+    margin = MARGIN if margin is None else int(margin)
+    blur = margin * 2 if blur is None else blur
+    peak = 56 if peak is None else peak
+    w, h = max(1, int(w)), max(1, int(h))
+    return _cached_photo(master, w, h, radius, blur, color, peak,
+                         None, None, BORDER_W, 0, margin)
+
+
+def plate_photo(master, w, h, radius, blur, color, peak, fill, border,
+                border_w=BORDER_W, dy=0):
+    """阴影 + 圆角表面 + 描边 合成到一张 PNG（卡片底板）。
+
+    w/h 是**表面**尺寸，返回的图像四周各多出 MARGIN。
+    """
+    w, h = max(1, int(w)), max(1, int(h))
+    return _cached_photo(master, w, h, radius, blur, color, peak,
+                         fill, border, border_w, dy)
 
 
 def _bg_of(widget) -> str:
@@ -211,16 +303,19 @@ def _bg_of(widget) -> str:
             return "#ffffff"
 
 
-# ---------------------------------------------------------------- 阴影层
+# ---------------------------------------------------------------- 阴影层（磁贴用）
 class Shadow(tk.Label):
-    """挂在控件背后的一层阴影。
+    """挂在控件背后的一层纯阴影。
 
     尺寸 = 控件尺寸 + 两侧 MARGIN，所以换档只换图、不改大小，place 一次就够。
+    卡片请用 Plate：卡片需要圆角表面，那是同一张图里的三层，不能用两片拼。
     """
 
     def __init__(self, master, c: dict, w: int, h: int, level: str = "sm",
-                 radius: int = 0, bg: str = None, color: str = None):
+                 radius: int = 0, bg: str = None, color: str = None,
+                 margin: int = None):
         self._c = c
+        self._margin = MARGIN if margin is None else int(margin)
         # 注意别叫 _w / _h：tkinter 的 BaseWidget 用 self._w 存控件路径名
         self._img_w, self._img_h = max(1, int(w)), max(1, int(h))
         self._radius = int(radius)
@@ -245,8 +340,9 @@ class Shadow(tk.Label):
         else:
             photo = self._imgs.get(level)
             if photo is None:
-                photo = shadow_photo(self, self._img_w, self._img_h, self._radius, blur,
-                                     self._color, int(self._peak * strength))
+                photo = shadow_photo(self, self._img_w, self._img_h, self._radius,
+                                     blur, self._color,
+                                     int(self._peak * strength), self._margin)
                 self._imgs[level] = photo
             try:
                 self.configure(image=photo or "")
@@ -272,68 +368,142 @@ class Shadow(tk.Label):
         self.set(self._level)
 
 
-def attach(shadow: Shadow, widget, delay: int = 140) -> None:
-    """让阴影跟着控件尺寸走。
+# ---------------------------------------------------------------- 圆角底板
+class Plate(tk.Canvas):
+    """一块圆角卡片：阴影 + 表面 + 描边一次画完，内容内缩后叠在上面。
 
-    卡片高度取决于内容（一行备注和五行备注差很多），只能在 <Configure> 里
-    量。但拖动窗口时每帧都会触发，逐帧重渲染会明显卡顿，所以这里防抖：
-    停下 delay 毫秒后才真正画一次。
+    为什么要 Canvas：tk.Frame 只能画直角，`.configure(bg=...)` 涂出来的是一个
+    带直角的白框。阴影要是做成圆的、卡片是方的，四个角就会露出白色直角，
+    比没有圆角更难看。所以表面必须自己画。
+
+    内容为什么要内缩：内嵌的 Frame 天生是方的，铺满会把卡片的四个圆角盖掉。
+    留出 padx/pady（≥ 圆角半径）之后，圆弧落在内容区之外，才看得见。
     """
-    state = {"job": None, "first": True}
 
-    def _apply():
-        state["job"] = None
+    def __init__(self, master, c: dict, level: str = "sm", radius: int = None,
+                 padx: int = None, pady: int = None, fill: str = None,
+                 border: str = None, border_w: int = BORDER_W, **content_kw):
+        self._c = c
+        self._radius = RADIUS["md"] if radius is None else int(radius)
+        self._level = level if level in ELEV else "sm"
+        self._fill = fill or c.get("card") or "#ffffff"
+        self._border = border if border is not None else c.get("border")
+        self._bw = int(border_w)
+        self._padx = int(SP["md"] if padx is None else padx)
+        self._pady = int(SP["md"] if pady is None else pady)
+        self._size = (0, 0)
+        self._img_id = None
+        self._photo = None
+        self._job = None
+        self._sync_job = None
+        tk.Canvas.__init__(self, master, bd=0, highlightthickness=0,
+                           bg=_bg_of(master), width=1, height=1)
+        self.content = tk.Frame(self, bd=0, highlightthickness=0,
+                                bg=self._fill, **content_kw)
+        self._win = self.create_window(MARGIN + self._padx, MARGIN + self._pady,
+                                       window=self.content, anchor="nw")
+        self.bind("<Configure>", self._on_resize, add="+")
+        self.bind("<Destroy>", self._on_destroy, add="+")
+        self.content.bind("<Configure>", self._on_configure, add="+")
+        self._sync_job = self.after_idle(self._sync)
+
+    def _on_destroy(self, event=None) -> None:
+        """销毁时把排队中的重绘撤掉，否则 Tk 会打印
+        invalid command name "..._redraw"（页面重建时每次换主题都会刷一串）。"""
+        if event is not None and event.widget is not self:
+            return
+        for attr in ("_job", "_sync_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except (tk.TclError, ValueError):
+                    pass
+                setattr(self, attr, None)
+
+    # -- 布局：宽度跟画布走，高度跟内容走 --
+    def _on_resize(self, event=None) -> None:
+        if event is not None and event.widget is not self:
+            return
+        self._size = (self.winfo_width(), self.winfo_height())
+        self._sync()
+
+    def _on_configure(self, event=None) -> None:
+        if event is not None and event.widget is not self.content:
+            return
+        self._sync()
+
+    def _sync(self) -> None:
+        """内容多宽 → 画布多高。
+
+        这里必须用 winfo_reqheight 主动算一次，不能只等内容的 <Configure>：
+        Canvas 出生时只有 1px 高，内嵌窗口落在可视区外就**不会被映射**，
+        也就永远等不到那个 <Configure>，卡片会一直缩成一条线。
+        """
+        self._sync_job = None
+        w, _ = self._size
+        if w <= 1:
+            w = self.winfo_width()
+            self._size = (w, self.winfo_height())
         try:
-            shadow.fit(widget.winfo_width(), widget.winfo_height())
+            self.itemconfigure(self._win, width=max(1, w - 2 * (MARGIN + self._padx)))
+            need = max(2, self.content.winfo_reqheight() + 2 * (MARGIN + self._pady))
+            cur = int(self.cget("height"))
+        except (tk.TclError, ValueError):
+            return
+        if need != cur:
+            self.configure(height=need)
+            return           # 尺寸变了会再触发一轮 <Configure>，那一轮再画
+        self._schedule()
+
+    def _schedule(self, delay: int = 12) -> None:
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except (tk.TclError, ValueError):
+                pass
+        self._job = self.after(delay, self._redraw)
+
+    def _redraw(self) -> None:
+        self._job = None
+        w, h = self._size
+        pw, ph = w - 2 * MARGIN, h - 2 * MARGIN
+        if pw < 2 or ph < 2:
+            return
+        blur, dy, strength = ELEV.get(self._level, ELEV["sm"])
+        peak = int(peak_alpha(self._c) * 255 * strength)
+        photo = plate_photo(self, pw, ph, self._radius, blur,
+                            self._c.get("shadow", "#000000"), peak,
+                            self._fill, self._border, self._bw, dy)
+        if photo is None:
+            return
+        self._photo = photo
+        try:
+            if self._img_id is None:
+                self._img_id = self.create_image(0, 0, image=photo, anchor="nw")
+            else:
+                self.itemconfigure(self._img_id, image=photo)
+            self.tag_lower(self._img_id)     # 永远垫在内容窗口下面
         except tk.TclError:
             pass
 
-    def _cancel(job):
-        if job is not None:
-            try:
-                widget.after_cancel(job)
-            except (tk.TclError, ValueError):
-                pass
 
-    def on_destroy(event=None):
-        """控件先被销毁时把待办的渲染任务撤掉，否则 Tk 会打印
-        invalid command name "..._apply"（销毁后的 after 回调）。"""
-        if event is not None and event.widget is not widget:
-            return
-        _cancel(state["job"])
-        state["job"] = None
-
-    def on_configure(event=None):
-        if event is not None and event.widget is not widget:
-            return
-        _cancel(state["job"])
-        if state["first"]:
-            state["first"] = False
-            _apply()          # 首次布局直接画，不然卡片要空 140ms 才长出阴影
-        else:
-            state["job"] = widget.after(delay, _apply)
-
-    widget.bind("<Configure>", on_configure, add="+")
-    widget.bind("<Destroy>", on_destroy, add="+")
-
-
-def card(parent, c: dict, level: str = "sm", radius: int = 0,
-         shadow_bg: str = None, **frame_kw):
-    """带抬升感的卡片：返回 (holder, card)。
+def card(parent, c: dict, level: str = "sm", radius: int = None,
+         padx: int = None, pady: int = None, fill: str = None,
+         border: str = None, border_w: int = BORDER_W, shadow_bg: str = None,
+         **content_kw):
+    """带抬升感的圆角卡片：返回 (holder, content)。
 
     holder 是给阴影留出边距的外框——pack / grid 它，参数和以前一样；
-    card 是真正的卡片，padx / pady / highlightthickness 这些照旧往 card 上塞。
+    content 是装内容的 Frame，已经内缩好 padx/pady。
 
     阴影比卡片四周各大出 MARGIN，所以必须由 holder 提供这片空间：Tk 会把
     子窗口裁到父窗口里，直接给卡片挂阴影的话四周会被切掉一圈。
     """
     holder = tk.Frame(parent, bd=0, highlightthickness=0,
                       bg=shadow_bg or _bg_of(parent))
-    shadow = Shadow(holder, c, 1, 1, level=level, radius=radius,
-                    bg=shadow_bg or _bg_of(parent))
-    shadow.mount(relwidth=1, relheight=1)
-    card_w = tk.Frame(holder, **frame_kw)
-    card_w.pack(fill="both", expand=True, padx=MARGIN, pady=MARGIN)
-    attach(shadow, card_w)
-    holder.shadow = shadow        # 主题切换 / 手动调档的时候用得上
-    return holder, card_w
+    plate = Plate(holder, c, level=level, radius=radius, padx=padx, pady=pady,
+                  fill=fill, border=border, border_w=border_w, **content_kw)
+    plate.pack(fill="both", expand=True)
+    holder.plate = plate          # 换主题 / 调档 / 取尺寸的时候用得上
+    return holder, plate.content

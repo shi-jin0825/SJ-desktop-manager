@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#技术架构与工程亮点)
-[![Version](https://img.shields.io/badge/version-v1.14.1-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.14.1)
+[![Version](https://img.shields.io/badge/version-v1.14.2-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.14.2)
 [![Tests](https://img.shields.io/badge/tests-62%20passing-success?style=flat-square)](#测试与持续集成)
 [![CI](https://img.shields.io/github/actions/workflow/status/shi-jin0825/SJ-desktop-manager/tests.yml?style=flat-square&label=CI)](https://github.com/shi-jin0825/SJ-desktop-manager/actions/workflows/tests.yml)
 [![Code Size](https://img.shields.io/badge/code%20size-~10.3k%20LOC-informational?style=flat-square)](#项目结构)
@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.14.1，累计 34 个版本，约 10,900 行 Python**，并配有 **91 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.14.2，累计 35 个版本，约 11,250 行 Python**，并配有 **100 项自动化测试** 与跨平台 CI。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 6 个测试文件，91 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 6 个测试文件，100 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -321,7 +321,7 @@ SJ-desktop-manager/
 │   ├── navicons.py          #   侧边栏线性图标
 │   └── category_ops.py      #   分类交互编排
 │
-├── tests/                   # 91 项自动化测试
+├── tests/                   # 100 项自动化测试
 │   ├── test_core.py         #   配置 / 扫描 / 倒计时 / 撤销
 │   ├── test_ai_client.py    #   AI 客户端错误分支（含 Mock 网络）
 │   ├── test_gui.py          #   GUI 冒烟
@@ -413,6 +413,15 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
+### v1.14.2 — 同心圆角：卡片表面和投影用同一个圆心
+
+- 卡片本体改成圆角：`tk.Frame` 只能画直角，白卡的四个角会把圆弧盖住，所以卡片换成 Canvas 底板，表面/描边/投影画在同一张 PNG 里，共用同一个圆角半径和原点——拐角处的阴影带宽才和直边一致，不再出现「被切一刀」
+- 新增 `elevation.Plate`：内容内缩进 Canvas（方形的 Frame 会盖掉圆角），宽度跟画布走、高度跟内容走；换主题、拖窗口、改字号都能自适应
+- 投影下移量改在距离场里给（只挪阴影、不挪表面），内容不再跟着阴影跑；底边因此不能用顶边的镜像（会把「下移」翻成「上移」），单独算一套角块
+- 模糊过渡带 8 → 16px：之前可见扩散只有 4px，阴影贴着卡片像一圈描深了的边
+- 磁贴阴影改用自己的余量（槽位只留 8px），不再被父窗口裁掉一圈产生硬切口
+- 测试 +9（共 100 项）：距离场径向对称（同心）、四角真的被切掉、拐角与直边带宽一致、投影只往下走、表面不透明、底板高度跟内容走
+
 ### v1.14.1 — 9-slice 软阴影：把「重影」换成真正的抬升
 
 - 新增 `gui/elevation.py`：用圆角矩形距离场算出 alpha 衰减，拼装成带透明通道的 PNG，交给 `PhotoImage` 做真透明叠加（Tk 8.6 支持 alpha，纯标准库实现，不引依赖）
@@ -463,7 +472,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.14.1 across 34 releases, ~10,900 lines of Python, 91 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.14.2 across 35 releases, ~11,250 lines of Python, 100 automated tests**, and a cross-platform CI matrix.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 

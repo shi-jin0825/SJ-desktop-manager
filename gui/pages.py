@@ -77,7 +77,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.14.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.14.2"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -776,12 +776,15 @@ class DesktopPage(BasePage):
         的带 alpha 的 PNG：模糊半径取 SHADOW_BLUR、平滑衰减，看起来真的像
         「离桌面有一点高度」。
 
-        圆角暂时给 0：磁贴本体此刻还是直角的 tk.Button / 直角 Frame，阴影要是
-        圆的，四个角就会漏出一圈半透明的圆弧来。等磁贴 Canvas 化那一步，这里
-        和卡片一起改成 RADIUS["md"]。
+        圆角仍然给 0：磁贴本体此刻还是直角的 tk.Button / 直角 Frame，阴影要是
+        圆的，四个角就会漏出一圈半透明的圆弧来。等磁贴 Canvas 化（卡片那边
+        已经有 elevation.Plate 可以照搬），这里再改成 RADIUS["md"]。
+
+        余量必须收成 TILE_PADX：槽位只给磁贴留了这么宽的边，阴影图比槽大就会
+        被父窗口裁掉一圈，边上出现一条硬的切口。
         """
         sh = elevation.Shadow(slot, self.C, self.tile_w, self.tile_h,
-                              level="none", radius=0)
+                              level="none", radius=0, margin=TILE_PADX)
         sh.mount(relx=0.5, rely=0.5, anchor="center")
         return sh
 
@@ -1143,10 +1146,9 @@ class CategoriesPage(BasePage):
         # 卡片描边用 border（管边界）而不是 divider（管分隔）：后者 1.18:1
         # 只够画一条线，撑不起一张卡片的外轮廓
         holder, card = elevation.card(
-            self.body, c, level="sm", radius=0, bg=c["card_bg"],
-            highlightthickness=1, highlightbackground=c["border"],
+            self.body, c, level="sm", fill=c["card_bg"], border=c["border"],
             padx=SP["md"], pady=SP["md"])
-        holder.pack(fill="x", pady=SP["xs"])
+        holder.pack(fill="x")
 
         # 左侧：2×2 图标预览
         pv = tk.Canvas(card, width=48, height=48, bg=c["card_bg"],
@@ -1237,9 +1239,8 @@ class StatsPage(BasePage):
                 ((total, "桌面项目"), (done, "已归类"),
                  (total - done, "未归类"), (len(self.cfg.categories), "分类数"))):
             holder, card = elevation.card(
-                grid, c, level="sm", radius=0,
-                bg=c["card"], highlightthickness=1,
-                highlightbackground=c["border"], padx=SP["lg"], pady=SP["md"])
+                grid, c, level="sm", fill=c["card"], border=c["border"],
+                padx=SP["lg"], pady=SP["md"])
             # 卡片四周自带一圈阴影余量（elevation.MARGIN），间距交给它，不再叠 SP
             holder.grid(row=0, column=idx, padx=SP["none"], pady=SP["none"],
                         sticky="nsew")
@@ -2132,10 +2133,9 @@ class CountdownPage(BasePage):
         # 拖拽排序时整个 holder 一起挪（见 _drag_start），所以 _plan_id 挂在
         # holder 上：卡片被包了一层之后，body 的直接子控件已经是 holder 了。
         holder, card = elevation.card(
-            self.body, c, level="sm", radius=0, bg=c["card_bg"],
-            highlightthickness=1, highlightbackground=c["border"],
+            self.body, c, level="sm", fill=c["card_bg"], border=c["border"],
             padx=SP["lg"], pady=SP["md"])
-        holder.pack(fill="x", pady=SP["xs"])
+        holder.pack(fill="x")
 
         self._check_box(card, item).pack(side="left", anchor="n",
                                          padx=(SP["none"], SP["md"]))
@@ -2307,10 +2307,10 @@ class CountdownPage(BasePage):
         info = cd.describe(item)
         # 置顶大卡：描边本身就是强调色，再叠一层抬升，它是这一页的「主物件」
         holder, card = elevation.card(
-            self.body, c, level="md", radius=0, bg=c["card_bg"],
-            highlightthickness=2, highlightbackground=c["accent"],
+            self.body, c, level="md", fill=c["card_bg"],
+            border=c["accent"], border_w=2,
             padx=SP["lg"], pady=SP["lg"])
-        holder.pack(fill="x", pady=(SP["xs"], SP["sm"]))
+        holder.pack(fill="x", pady=(SP["none"], SP["xs"]))
 
         left = tk.Frame(card, bg=c["card_bg"])
         left.pack(side="left", fill="both", expand=True)
@@ -2335,10 +2335,9 @@ class CountdownPage(BasePage):
         c = self.C
         info = cd.describe(item)
         holder, card = elevation.card(
-            self.body, c, level="sm", radius=0, bg=c["card_bg"],
-            highlightthickness=1, highlightbackground=c["border"],
+            self.body, c, level="sm", fill=c["card_bg"], border=c["border"],
             padx=SP["lg"], pady=SP["md"])
-        holder.pack(fill="x", pady=SP["xs"])
+        holder.pack(fill="x")
 
         num_color = c["accent"] if info["state"] != "past" else c["sidebar_muted"]
         left = tk.Frame(card, bg=c["card_bg"], width=118)
