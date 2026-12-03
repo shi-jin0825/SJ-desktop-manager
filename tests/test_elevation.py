@@ -4,7 +4,8 @@
 gui/elevation 是纯计算（距离场 → RGBA → PNG），不需要 Tk 就能验：
 
 * 9-slice 拼出来的图必须和逐像素算出来的**逐字节一致**，否则圆角或边缘会出断层
-* 圆角必须是**同一个圆心、同一个半径**的圆弧（同心），阴影带宽不能因为拐角变窄
+* 圆角是 squircle（连续曲率超椭圆角），不是正圆弧：接缝处曲率必须连续，
+  45° 上要比圆弧更鼓；阴影带宽不能因为拐角变窄
 * 投影下移不能让顶边跟着变——镜像顶边会把「往下挪」翻成「往上挪」
 """
 import math
@@ -97,27 +98,112 @@ class NineSliceTest(unittest.TestCase):
             self.assertEqual(_png_size(png), (w + 2 * el.MARGIN, h + 2 * el.MARGIN))
 
 
-class ConcentricTest(unittest.TestCase):
-    """圆角：表面和阴影必须是同心的（同圆心、同半径的圆弧）。"""
+class _Exponent:
+    """临时把 squircle 指数换成 p，退出时还原。
 
-    def test_sdf_is_radially_symmetric_at_corner(self):
-        """圆弧上任意角度、同样远的点，距离场必须给出同一个值。
+    缓存里的角块是按默认指数渲染的，不还原的话后面渲染用例会拿到错的图。
+    """
 
-        这条是「同心」的数学定义：只要距离只取决于「离边界多远」，圆弧就是
-        以同一个圆心画出来的。换成方形/切比雪夫近似这里立刻炸。
+    def __init__(self, p):
+        self._p = p
+
+    def __enter__(self):
+        self._old = el.SQUIRCLE
+        el.SQUIRCLE = self._p
+        return self
+
+    def __exit__(self, *exc):
+        el.SQUIRCLE = self._old
+        return False
+
+
+def _kappa(r, gy, p, h=None):
+    """接缝点 (gx=r, gy) 处的曲率：κ = |fxx fy² - 2fxy fx fy + fyy fx²| / |∇f|³。
+
+    接缝点就是直边（gy<0）与角部（gy>0）的交界。曲率在这里跳变，说明圆角是
+    「贴」在方框上的；连续，说明是一条曲线自己拐过去的。
+    """
+    h = 0.001 * r if h is None else h
+    with _Exponent(p):
+        f = lambda dx, dy: el._sdf(r + dx, gy + dy, r)
+        fx = (f(h, 0) - f(-h, 0)) / (2 * h)
+        fy = (f(0, h) - f(0, -h)) / (2 * h)
+        fxx = (f(h, 0) - 2 * f(0, 0) + f(-h, 0)) / h ** 2
+        fyy = (f(0, h) - 2 * f(0, 0) + f(0, -h)) / h ** 2
+        fxy = (f(h, h) - f(h, -h) - f(-h, h) + f(-h, -h)) / (4 * h ** 2)
+    num = abs(fxx * fy * fy - 2 * fxy * fx * fy + fyy * fx * fx)
+    den = (fx * fx + fy * fy) ** 1.5
+    return num / den if den > 1e-12 else 0.0
+
+
+class SquircleTest(unittest.TestCase):
+    """圆角是 squircle（连续曲率超椭圆角），不是正圆弧。"""
+
+    def test_exponent_two_reproduces_round_rect(self):
+        """p=2 必须逐位退化成 hypot-r：圆弧是这条曲线的特例，不是另一套代码。"""
+        def plain(gx, gy, r):
+            return (min(max(gx, gy), 0.0)
+                    + math.hypot(max(gx, 0.0), max(gy, 0.0)) - r)
+
+        with _Exponent(2.0):
+            for r in (0, RADIUS["sm"], RADIUS["md"], RADIUS["lg"]):
+                for i in range(-30, 31):
+                    for j in range(-30, 31):
+                        gx, gy = i * 0.37, j * 0.37
+                        self.assertAlmostEqual(el._sdf(gx, gy, r),
+                                               plain(gx, gy, r), places=9,
+                                               msg="r=%d (%g,%g)" % (r, gx, gy))
+
+    def test_corner_is_fuller_than_arc(self):
+        """45° 上的边界必须比正圆弧更靠外：t = r/2^(1/4)，圆弧是 r/√2。
+
+        正圆弧的 45° 边界点要落在 squircle 的**内部**——那点鼓出来的面积就是
+        「连续曲率」看得见的部分。没鼓，说明指数根本没生效。
         """
         for r in (RADIUS["sm"], RADIUS["md"], RADIUS["lg"]):
-            for d in (0.0, 1.0, 3.5, 7.5):
-                vals = []
-                for deg in range(0, 91, 15):
-                    a = math.radians(deg)
-                    vals.append(el._sdf((r + d) * math.cos(a),
-                                        (r + d) * math.sin(a), r))
-                self.assertLess(max(vals) - min(vals), 1e-9,
-                                "r=%d d=%.1f 圆弧不对称: %s" % (r, d, vals))
+            arc = r / math.sqrt(2)
+            self.assertLess(el._sdf(arc, arc, r), -0.5,
+                            "r=%d：45° 边界还压在圆弧上，没鼓出来" % r)
+            tip = r / 2 ** 0.25
+            self.assertAlmostEqual(el._sdf(tip, tip, r), 0.0, places=9)
+
+    def test_distance_is_normalized(self):
+        """直边外 3px 和 45° 边界外 3px，距离场都必须正好是 3。
+
+        p 次范数本身不是欧氏距离（角部 |∇| 只有 0.84），直接拿它当距离，
+        模糊带在拐角会比直边窄 16%，看过去像角上被捏了一把。
+        """
+        for r in (RADIUS["sm"], RADIUS["md"], RADIUS["lg"]):
+            tip = r / 2 ** 0.25
+            off = 3.0 / math.sqrt(2)          # 沿 45° 外移 3px 的分量
+            self.assertAlmostEqual(el._sdf(tip + off, tip + off, r), 3.0,
+                                   places=6, msg="r=%d 拐角" % r)
+            self.assertAlmostEqual(el._sdf(r + 3.0, 0.0, r), 3.0,
+                                   places=9, msg="r=%d 直边" % r)
+
+    def test_curvature_is_continuous_at_the_seam(self):
+        """接缝点的曲率必须是 0，不是 1/r。
+
+        正圆弧在接缝处从 0 一步跳到 1/r（中心差分给 0.5/r），屏幕上就是一道
+        能看出来的折点；squircle 从 0 起、连续长上去。
+        """
+        r = RADIUS["md"]
+        one = 1.0 / r
+        self.assertAlmostEqual(_kappa(r, 0.0, 2.0), 0.5 * one, delta=0.02 * one)
+        self.assertLess(_kappa(r, 0.0, 4.0), 0.02 * one,
+                        "接缝处还有曲率，圆角是贴上去的")
+        # 往角部里挪 0.4% 个半径：圆弧立刻到 1/r，squircle 还几乎为 0
+        self.assertAlmostEqual(_kappa(r, 0.004 * r, 2.0), one, delta=0.02 * one)
+        self.assertLess(_kappa(r, 0.004 * r, 4.0), 0.02 * one)
+
+    def test_zero_radius_stays_rectangular(self):
+        """radius=0 是直角矩形，不能跟着变成超椭圆：欧氏距离原样返回。"""
+        self.assertAlmostEqual(el._sdf(5.0, 3.0, 0), math.hypot(5.0, 3.0),
+                               places=9)
+        self.assertAlmostEqual(el._sdf(-5.0, -3.0, 0), -3.0, places=9)
 
     def test_corner_is_cut_not_square(self):
-        """卡片四角必须被圆弧切掉：直角的话像素会一直是实心白。"""
+        """卡片四角必须被切掉：直角的话像素会一直是实心白。"""
         m = el.MARGIN
         r = RADIUS["md"]
         w = h = 240
@@ -129,33 +215,6 @@ class ConcentricTest(unittest.TestCase):
         # 圆心（往内收 r）必须已经是实心
         self.assertEqual(a[m + r][m + r], 255)
 
-    def test_shadow_band_has_equal_width_at_corner(self):
-        """拐角处的阴影带宽要和直边一样宽——不然就是「被切了一刀」。
-
-        直接按像素量会被 0.5px 的中心对齐误差放大（衰减尾巴很陡），
-        所以这里按「同一个距离 d，换个方向」比较距离场，再确认渲染出来的
-        alpha 落在同一条曲线上。
-        """
-        m = el.MARGIN
-        r = RADIUS["md"]
-        w = h = 240
-        W = H = w + 2 * m
-        a = _alphas(el._rgba(w, h, r, SHADOW_BLUR, m, "#000000", 255,
-                            fill=WHITE, border=HAIRLINE, bw=1, dy=0), W, H)
-        # 直边：左边中点往外找，找到 alpha 第一次超过 60 的像素
-        row = H // 2
-        outside = [a[row][x] for x in range(0, m)]
-        step_edge = next(i for i, v in enumerate(reversed(outside)) if v > 60)
-        # 45° 方向：从圆心沿对角线往外找，同样阈值的像素应当离弧一样远
-        cx = m + r
-        diag = []
-        for k in range(0, m + 1):
-            x = int(round(cx - (r + k) / math.sqrt(2) - 0.5))
-            diag.append(a[x][x])
-        step_diag = next(i for i, v in enumerate(diag) if v > 60)
-        self.assertLessEqual(abs(step_edge - step_diag), 2,
-                             "直边 %.1fpx 到位，圆弧 %.1fpx 才到位——带宽不一致"
-                             % (step_edge, step_diag))
 
 
 class PlateTest(unittest.TestCase):

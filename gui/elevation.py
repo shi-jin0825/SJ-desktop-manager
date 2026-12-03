@@ -17,6 +17,11 @@ tkinter 没有阴影、没有高斯模糊、也不能拉伸图片，唯一可行
     圆角矩形的有符号距离场（SDF）→ 边界外的 alpha 平滑衰减 → RGBA 像素流
     → PNG → tk.PhotoImage（Tk 8.6 支持 alpha）→ 画在 Canvas 上做真透明叠加
 
+圆角用的是 **squircle**（连续曲率超椭圆角），不是正圆弧。正圆弧的曲率恒为
+1/r，走到与直边的接缝处从 0 一步跳到 1/r —— 曲率不连续，屏幕上看得出一个
+折点，圆角像「贴」在方框上；超椭圆的曲率从 0 连续长上去，接缝消失。半径只
+决定「拐多急」，指数决定「怎么拐过去」，两者都在 tokens 里（RADIUS / SQUIRCLE）。
+
 **阴影、表面、描边画在同一张图里**，三者共用同一个圆角半径和同一个原点。
 这是「同心圆角」唯一可靠的做法：分两三次画，任何一次取整误差都会让阴影的
 弧和卡片的弧错开半个像素，拐角处就露出一道不齐的边。同理，投影的下移量
@@ -36,7 +41,7 @@ import math
 import tkinter as tk
 
 from core.icons import png_from_rgba
-from gui.tokens import BORDER_W, ELEV, RADIUS, SHADOW_MARGIN, SP
+from gui.tokens import BORDER_W, ELEV, RADIUS, SHADOW_MARGIN, SQUIRCLE, SP
 
 MARGIN = SHADOW_MARGIN          # 图像往四周扩出的余量（≥ 模糊扩散宽度 + 下移量）
 
@@ -82,13 +87,40 @@ def _rgb(color):
 
 # ---------------------------------------------------------------- 距离场 → 像素
 def _sdf(gx: float, gy: float, radius: int) -> float:
-    """圆角矩形的有符号距离场。
+    """圆角矩形的有符号距离场，圆角用 squircle（连续曲率）而不是正圆弧。
 
     入参是「到圆角圆心的位移」，所以左上角块里 gx/gy 都取正方向；
     矩形内侧为负、外侧为正，radius=0 时自动退化成直角矩形。
+
+    为什么不是 `hypot(gx, gy) - r`
+    ------------------------------
+    那是正圆弧：曲率恒等于 1/r，走到和直边的接缝处，曲率从 0 **跳**到 1/r。
+    曲率不连续 = 二阶导不连续，屏幕上就是一道能看出来的折点，圆角像贴上去的。
+    把「长度」从欧氏范数换成 p 次范数 (|x|^p+|y|^p)^(1/p) 就得到超椭圆角：
+
+        p = 2  正圆弧（曲率在接缝处突跳）
+        p = 4  连续曲率（在接缝点处二阶导全为 0，和直边平滑接上）
+
+    同一个公式 `min(max,0) + len(max(...,0)) - r` 不用改，只是 len 换了范数，
+    所以直边区域、内部区域的行为完全不变，p=2 逐位退化成旧结果。
+
+    为什么要除掉梯度模长
+    --------------------
+    p 次范数给出的数不是欧氏距离：它的梯度模长在角部只有 0.84（45° 方向），
+    拿它直接当距离用，模糊带的物理宽度会在拐角处比直边窄 16%，看着像角上
+    被捏了一把。除以 |∇| 之后 d 回到「离边界多少像素」，带宽全周一致。
+    （p=2 时 |∇| ≡ 1，这一步是恒等变换。）
     """
-    return (min(max(gx, gy), 0.0)
-            + math.hypot(max(gx, 0.0), max(gy, 0.0)) - radius)
+    inner = min(max(gx, gy), 0.0)          # 内部：到最近边界的距离（切比雪夫）
+    ax, ay = max(gx, 0.0), max(gy, 0.0)
+    if radius <= 0:
+        return inner + math.hypot(ax, ay)
+    if ax <= 0.0 or ay <= 0.0:             # 直边带：只有一轴在外，距离就是它
+        return inner + ax + ay - radius
+    p = SQUIRCLE
+    u = (ax ** p + ay ** p) ** (1.0 / p)
+    grad = math.hypot(ax ** (p - 1.0), ay ** (p - 1.0)) / u ** (p - 1.0)
+    return (inner + u - radius) / grad
 
 
 def _alpha(d: float, blur: float) -> int:
@@ -182,14 +214,13 @@ def _rgba_direct(w, h, radius, blur, margin, color, peak,
     out = bytearray()
     for y in range(H):
         py = y + 0.5 - margin
-        qy = abs(py - hh) - (hh - radius)
-        qy_sh = abs(py - dy - hh) - (hh - radius)
+        gy = abs(py - hh) - (hh - radius)      # 到圆角圆心的纵向位移
+        gy_sh = abs(py - dy - hh) - (hh - radius)
         for x in range(W):
-            qx = abs(x + 0.5 - margin - hw) - (hw - radius)
-            d = min(max(qx, qy), 0.0) + math.hypot(max(qx, 0.0), max(qy, 0.0)) - radius
-            d_sh = (min(max(qx, qy_sh), 0.0)
-                    + math.hypot(max(qx, 0.0), max(qy_sh, 0.0)) - radius)
-            out += bytes(_blend(d, d_sh, blur, fill, border, shadow, peak, bw))
+            gx = abs(x + 0.5 - margin - hw) - (hw - radius)
+            out += bytes(_blend(_sdf(gx, gy, radius),
+                                _sdf(gx, gy_sh, radius),
+                                blur, fill, border, shadow, peak, bw))
     return bytes(out)
 
 
