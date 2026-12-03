@@ -690,10 +690,19 @@ def hover_card(tile, children, c, base_bg, hover_bg, lift=None, shadow=None):
 
     def _paint(on):
         bg = hover_bg if on else base_bg
-        try:
-            tile.configure(bg=bg)
-        except tk.TclError:
-            pass
+        # 圆角底座（elevation.Surface）换的是那张圆角图，不是矩形底色：
+        # configure(bg=...) 只会把 Canvas 的直角底涂亮，圆角外面那圈会跟着变色。
+        setter = getattr(tile, "set_fill", None)
+        if callable(setter):
+            try:
+                setter(bg)
+            except tk.TclError:
+                pass
+        else:
+            try:
+                tile.configure(bg=bg)
+            except tk.TclError:
+                pass
         for w in children:
             try:
                 w.configure(bg=bg)

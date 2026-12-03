@@ -20,7 +20,7 @@ from core.undo import UndoStack
 from gui import category_ops, elevation
 from gui.theme import (DEFAULT_THEME, THEMES, THEME_NAMES, get_theme, style_menu)
 from gui.fonts import font
-from gui.tokens import BAR_H, BTN_H_SM, FS, SP, px
+from gui.tokens import BAR_H, BTN_H_SM, FS, RADIUS, SP, px
 from gui.widgets import (open_target, make_photo, rounded_rect, short_name,
                          center_window, dialog_header, fit_text, hline,
                          stat_bar, shrink, ModernButton, hover_card,
@@ -345,6 +345,9 @@ class DesktopPage(BasePage):
         self.preview_pad = PREVIEW_PAD
         self.preview_r = 12
         self.tile_font = 9
+        # 名字行高：磁贴内容要按它垂直居中（_apply_metrics 会换成真实行高，
+        # 这里只是首帧、宽度还没量出来时的兜底）
+        self.tile_line = px(12)
         self.selected = set()      # 多选：存桌面项路径
         self._anchor = None        # Shift 连选的起点
         self._undo_stack = UndoStack(UNDO_DEPTH)   # 最近几步整理（可连续撤销）
@@ -352,6 +355,24 @@ class DesktopPage(BasePage):
         self._icon_queue = []      # 待加载图标队列（懒加载，避免首屏卡顿）
         self._icon_job = None
         super().__init__(master, app)
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _on_destroy(self, event=None):
+        """销毁时把排队中的定时器撤掉。
+
+        不撤的话，页面已经没了，after 回调还会跑一次，Tk 打印
+        invalid command name "..._pump_icons"（换主题、退出时每次一串）。
+        """
+        if event is not None and event.widget is not self:
+            return
+        for attr in ("_icon_job", "_relayout_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.after_cancel(job)
+                except (tk.TclError, ValueError):
+                    pass
+                setattr(self, attr, None)
 
     def _build(self):
         c = self.C
@@ -487,18 +508,17 @@ class DesktopPage(BasePage):
             self._anchor = None
 
     def _refresh_selection(self):
-        """只改磁贴的选中边框，不整页重建（避免闪烁、也保住滚动位置）。"""
+        """只改磁贴的选中描边，不整页重建（避免闪烁、也保住滚动位置）。"""
         for slot in self.grid_frame.winfo_children():
             for w in slot.winfo_children():
                 path = getattr(w, "_item_path", None)
                 if not path:
                     continue
-                on = path in self.selected
                 try:
-                    w.configure(highlightthickness=2 if on else 0,
-                                highlightbackground=self.C["accent"],
-                                highlightcolor=self.C["accent"])
-                except tk.TclError:
+                    # 选中描边画在圆角表面图里；tk 的 highlightthickness
+                    # 只能画矩形，套在圆角磁贴上就是四个角露出来的方框
+                    w.set_selected(path in self.selected)
+                except (AttributeError, tk.TclError):
                     pass
         self._update_selbar()
 
@@ -610,8 +630,15 @@ class DesktopPage(BasePage):
         self.preview_icon = max(8, int(round(PREVIEW_ICON * s)))
         self.preview_gap = max(1, int(round(PREVIEW_GAP * s)))
         self.preview_pad = max(2, int(round(PREVIEW_PAD * s)))
-        self.preview_r = max(8, int(round(12 * s)))
+        # 和外框同曲率：外框的半径是 RADIUS["md"] 且不随磁贴放大，预览块
+        # 要是跟着 s 一起变大，就会出现「里面的角比外面的角还圆」——嵌套
+        # 圆角要么同心（r - 内缩）、要么同值，绝不能内大外小
+        self.preview_r = RADIUS["md"]
         self.tile_font = max(8, min(14, int(round(9 * s))))
+        # 磁贴里「图标 + 名字」整体垂直居中要算实际行高：字号是点数、随 DPI
+        # 放大，估一个 1.35 倍会在高分屏上把文字顶出磁贴底边
+        self.tile_line = tkfont.Font(
+            font=font(self.tile_font)).metrics("linespace")
 
     def _configure_columns(self, cols: int):
         top = max(cols, self._cols_cfg, COLS)
@@ -771,20 +798,16 @@ class DesktopPage(BasePage):
     def _shadow(self, slot):
         """磁贴背后那层软阴影：hover 时才显形（9-slice 渲染，见 gui/elevation）。
 
-        以前是 place 一块同尺寸的实心 Frame、hover 时涂成阴影色——没模糊、
-        没衰减，浅色下是一道硬边，深色下是一张黑纸。现在换成按磁贴尺寸生成
-        的带 alpha 的 PNG：模糊半径取 SHADOW_BLUR、平滑衰减，看起来真的像
-        「离桌面有一点高度」。
-
-        圆角仍然给 0：磁贴本体此刻还是直角的 tk.Button / 直角 Frame，阴影要是
-        圆的，四个角就会漏出一圈半透明的圆弧来。等磁贴 Canvas 化（卡片那边
-        已经有 elevation.Plate 可以照搬），这里再改成 RADIUS["md"]。
+        圆角半径必须和磁贴表面（elevation.Surface）取同一个值：阴影按这个半径
+        算、表面也是这个半径，两条弧才同心；给 0 的话表面是圆的、投影是方的，
+        四个角会露出一圈直角的影子——v1.14.2 卡片上修掉的就是这个问题。
 
         余量必须收成 TILE_PADX：槽位只给磁贴留了这么宽的边，阴影图比槽大就会
         被父窗口裁掉一圈，边上出现一条硬的切口。
         """
         sh = elevation.Shadow(slot, self.C, self.tile_w, self.tile_h,
-                              level="none", radius=0, margin=TILE_PADX)
+                              level="none", radius=RADIUS["md"],
+                              margin=TILE_PADX)
         sh.mount(relx=0.5, rely=0.5, anchor="center")
         return sh
 
@@ -793,12 +816,6 @@ class DesktopPage(BasePage):
         return shrink(make_photo(icon_png(path, self.preview_icon), self._photos),
                       self.preview_icon, self._photos)
 
-    @staticmethod
-    def _hover_tile(frame, children, color):
-        frame.configure(bg=color)
-        for w in children:
-            w.configure(bg=color)
-
     def _make_folder_tile(self, row, col, category, count):
         c = self.C
         inner = [i for i in self.items if i.category == category]
@@ -806,33 +823,46 @@ class DesktopPage(BasePage):
 
         slot = self._slot(row, col)
         shadow = self._shadow(slot)
-        frame = tk.Frame(slot, width=self.tile_w, height=self.tile_h,
-                         bg=c["folder_bg"], highlightthickness=0)
-        frame.pack_propagate(False)      # 磁贴尺寸固定，内容不把它撑变形
-        frame.place(relx=0.5, rely=0.5, anchor="center",
-                    width=self.tile_w, height=self.tile_h)
 
-        canvas = tk.Canvas(frame, width=self.preview, height=self.preview,
-                           bg=c["folder_bg"], highlightthickness=0)
-        canvas.pack(pady=(SP["sm"], SP["none"]))
-        rounded_rect(canvas, 1, 1, self.preview - 1, self.preview - 1,
-                     r=self.preview_r, fill=c["folder_panel"],
-                     outline=c["folder_panel_outline"])
+        # 磁贴本体是圆角表面（Canvas + 圆角 PNG），不是 tk.Frame / tk.Button：
+        # 那两个只能画直角，阴影按圆角算、本体是方的，四个角就会露出一圈
+        # 半透明的弧。内容直接画在 Canvas 上，省掉「Frame 内缩一圈」的麻烦——
+        # 96×108 的磁贴内缩 12 之后就没地方放图标了。
+        tile = elevation.Surface(slot, c, self.tile_w, self.tile_h,
+                                 radius=RADIUS["md"], fill=c["folder_bg"],
+                                 border=c["border"], bg=c["app_bg"],
+                                 pad=TILE_PADX)
+        tile.place(x=0, y=0)
+
+        p = TILE_PADX
+        px0 = p + (self.tile_w - self.preview) // 2
+        py0 = p + SP["sm"]
+        # 预览底板也用生成的圆角图，不用 create_polygon：Canvas 的多边形
+        # 没有抗锯齿，放大后圆角是一节一节的阶梯，和外框那张 PNG 摆在一起
+        # 一眼就能看出「一个精修、一个毛坯」
+        pv_m = px(4)
+        pv = elevation.plate_photo(tile, self.preview, self.preview,
+                                   self.preview_r, 1, "#000000", 0,
+                                   c["folder_panel"], c["folder_panel_outline"],
+                                   1, 0, pv_m)
+        if pv is not None:
+            tile.create_image(px0 - pv_m, py0 - pv_m, image=pv, anchor="nw")
+        else:
+            rounded_rect(tile, px0, py0, px0 + self.preview, py0 + self.preview,
+                         r=self.preview_r, fill=c["folder_panel"],
+                         outline=c["folder_panel_outline"])
 
         if previews:
+            step = self.preview_icon + self.preview_gap
             for i, item in enumerate(previews):
                 r, cc = divmod(i, PREVIEW_COLS)
-                x = (self.preview_pad
-                     + cc * (self.preview_icon + self.preview_gap)
-                     + self.preview_icon // 2)
-                y = (self.preview_pad
-                     + r * (self.preview_icon + self.preview_gap)
-                     + self.preview_icon // 2)
+                x = px0 + self.preview_pad + cc * step + self.preview_icon // 2
+                y = py0 + self.preview_pad + r * step + self.preview_icon // 2
                 mini = self._mini_icon(item.path)
                 if mini:
-                    canvas.create_image(x, y, image=mini)
+                    tile.create_image(x, y, image=mini)
                 else:
-                    canvas.create_rectangle(
+                    tile.create_rectangle(
                         x - self.preview_icon // 2 + 2,
                         y - self.preview_icon // 2 + 2,
                         x + self.preview_icon // 2 - 2,
@@ -840,20 +870,21 @@ class DesktopPage(BasePage):
                         fill=c["placeholder"],
                         outline=c["placeholder_outline"])
         else:
-            canvas.create_text(self.preview // 2, self.preview // 2,
-                               text="空", fill=c["empty_text"],
-                               # 跟着磁贴缩放（以前写死 12，小窗口下比图标还大）
-                               font=font(max(FS["xs"],
-                                             int(round(self.tile_font * 1.4))),
-                                         "bold"))
+            tile.create_text(px0 + self.preview // 2,
+                             py0 + self.preview // 2,
+                             text="空", fill=c["empty_text"],
+                             # 跟着磁贴缩放（以前写死 12，小窗口下比图标还大）
+                             font=font(max(FS["xs"],
+                                           int(round(self.tile_font * 1.4))),
+                                       "bold"))
 
-        label = tk.Label(frame, text=f"{self._fit_tile_name(category)} ({count})",
-                         bg=c["folder_bg"], fg=c["text"],
-                         font=font(self.tile_font), cursor="hand2",
-                         wraplength=self.tile_w - px(10), justify="center")
-        label.pack(pady=(SP["xs"], SP["none"]))
+        tile.create_text(p + self.tile_w // 2, py0 + self.preview + SP["xs"],
+                         text=f"{self._fit_tile_name(category)} ({count})",
+                         fill=c["text"], font=font(self.tile_font),
+                         width=self.tile_w - px(10), justify="center",
+                         anchor="n")
 
-        menu = tk.Menu(frame, tearoff=0)
+        menu = tk.Menu(tile, tearoff=0)
         menu.add_command(label="打开分类",
                          command=lambda: self._open_category(category))
         menu.add_command(label="重命名分类",
@@ -865,14 +896,13 @@ class DesktopPage(BasePage):
 
         open_cmd = lambda e=None: self._open_category(category)
         popup = lambda e: menu.tk_popup(e.x_root, e.y_root)
-        enter, leave = hover_card(frame, (canvas, label), c,
+        enter, leave = hover_card(tile, (), c,
                                   c["folder_bg"], c["folder_bg_hover"],
                                   lift=self.tile_lift, shadow=shadow)
-        for w in (frame, canvas, label):
-            w.bind("<Button-1>", open_cmd)
-            w.bind("<Button-3>", popup)
-            w.bind("<Enter>", enter)
-            w.bind("<Leave>", leave)
+        tile.bind("<Button-1>", open_cmd)
+        tile.bind("<Button-3>", popup)
+        tile.bind("<Enter>", enter)
+        tile.bind("<Leave>", leave)
 
     def _fit_tile_name(self, name, fnt=None):
         """磁贴名字按磁贴实际像素宽度截断（超长加省略号）。
@@ -891,29 +921,46 @@ class DesktopPage(BasePage):
         shadow = self._shadow(slot)
         name = self._fit_tile_name(item.display_name)
         emoji = {"dir": "🗂", "shortcut": "🧩", "file": "📄"}.get(item.kind, "📄")
-        # 先占位（emoji + 透明图保证尺寸稳定），真实图标由 _pump_icons 异步补上。
+        # 先占位（透明图保证尺寸稳定），真实图标由 _pump_icons 异步补上。
         # master 必须显式给 slot：PhotoImage 不带 master 时挂默认根，
         # 单测/多窗口场景默认根可能不是本页所在的解释器，报
         # TclError: image "pyimageN" doesn't exist
-        blank = tk.PhotoImage(master=slot, width=self.icon_size, height=self.icon_size)
+        blank = tk.PhotoImage(master=slot, width=self.icon_size,
+                              height=self.icon_size)
         self._photos.append(blank)
-        # 注意不要给 tk.Button 传 width/height：那两个参数的单位是「字符」，
-        # 塞像素值进去会把按钮的内容画布撑到巨大，place 只露出中间一条，
-        # 文字就在两边被裁掉（「Microsoft E…」变成「icrosoft E」）。显示
-        # 尺寸由下面 place 的像素参数决定，内容自适应、居中即可。
-        btn = tk.Button(slot, image=blank, text=f"{emoji}\n{name}",
-                        compound="top", font=font(self.tile_font),
-                        relief="flat",
-                        bg=c["panel_bg"], fg=c["text"],
-                        activebackground=c["panel_active"],
-                        activeforeground=c["text"])
-        btn.place(relx=0.5, rely=0.5, anchor="center",
-                  width=self.tile_w, height=self.tile_h)
-        btn._item_path = item.path        # 选中态用路径找回磁贴
+
+        # 圆角表面 + 内容直接画在 Canvas 上（见 elevation.Surface）。
+        # 以前用 tk.Button：它的底色是矩形，四个角盖在圆角阴影上就露白。
+        tile = elevation.Surface(slot, c, self.tile_w, self.tile_h,
+                                 radius=RADIUS["md"], fill=c["panel_bg"],
+                                 border=c["border"], bg=c["app_bg"],
+                                 pad=TILE_PADX)
+        tile.place(x=0, y=0)
+        tile._item_path = item.path        # 选中态用路径找回磁贴
+
+        p = TILE_PADX
+        cx = p + self.tile_w // 2
+        gap = SP["xs"]
+        # 图标 + 名字整体垂直居中：用实际行高算，估一个倍数在高分屏上会把
+        # 文字顶出磁贴底边
+        top = p + max(0, (self.tile_h - self.icon_size - gap
+                          - self.tile_line) // 2)
+        icon_cy = top + self.icon_size // 2
+        tile._icon_id = tile.create_image(cx, icon_cy, image=blank)
+        # emoji 只是图标没到位时的占位，画在**图标的位置**上：真实图标补上来
+        # 时只切一个 item 的可见性，文字不会跟着跳一行
+        tile._ph_id = tile.create_text(cx, icon_cy, text=emoji,
+                                       fill=c["sidebar_muted"],
+                                       font=font(FS["lg"]))
+        tile._text_id = tile.create_text(cx, top + self.icon_size + gap,
+                                         text=name, fill=c["text"],
+                                         font=font(self.tile_font),
+                                         width=self.tile_w - px(8),
+                                         justify="center", anchor="n")
+
         if item.path in self.selected:
-            btn.configure(highlightthickness=2, highlightbackground=c["accent"],
-                          highlightcolor=c["accent"])
-        menu = tk.Menu(btn, tearoff=0)
+            tile.set_selected(True)
+        menu = tk.Menu(tile, tearoff=0)
         if len(self.selected) > 1 and item.path in self.selected:
             for cat in self.cfg.categories:
                 menu.add_command(label=f"把选中的 {len(self.selected)} 项移入「{cat}」",
@@ -928,26 +975,29 @@ class DesktopPage(BasePage):
         menu.add_separator()
         menu.add_command(label="打开", command=lambda p=item.path: open_target(p))
         style_menu(menu, c)
-        btn.bind("<Button-3>", lambda e, m=menu: m.tk_popup(e.x_root, e.y_root))
-        btn.bind("<Button-1>", lambda e, p=item.path: self._on_tile_click(e, p))
-        enter, leave = hover_card(btn, (), c, c["panel_bg"], c["panel_active"],
+        tile.bind("<Button-3>", lambda e, m=menu: m.tk_popup(e.x_root, e.y_root))
+        tile.bind("<Button-1>", lambda e, p=item.path: self._on_tile_click(e, p))
+        enter, leave = hover_card(tile, (), c, c["panel_bg"], c["panel_active"],
                                   lift=self.tile_lift, shadow=shadow)
-        btn.bind("<Enter>", enter)
-        btn.bind("<Leave>", leave)
+        tile.bind("<Enter>", enter)
+        tile.bind("<Leave>", leave)
         # 排进图标加载队列（取不到系统图标时就一直用 emoji 占位）
         self._queue_icon(item.path, self.icon_size,
-                         self._tile_icon_setter(btn, name))
+                         self._tile_icon_setter(tile))
 
     # ---- 图标懒加载 ----
     def _queue_icon(self, path, size, setter):
         self._icon_queue.append((path, size, setter))
 
     @staticmethod
-    def _tile_icon_setter(btn, name):
+    def _tile_icon_setter(tile):
         def set_icon(photo):
             try:
-                btn.configure(image=photo, text=name)
-            except tk.TclError:
+                tile.itemconfigure(tile._icon_id, image=photo)
+                # 真图标到位，emoji 占位就该退场；不退的话每个磁贴都多一个
+                # 🧩 / 📄 的小图标，和名字挤在一起，看着像没加载完
+                tile.itemconfigure(tile._ph_id, state="hidden")
+            except (tk.TclError, AttributeError):
                 pass          # 磁贴已经在这次渲染里被销毁了
         return set_icon
 

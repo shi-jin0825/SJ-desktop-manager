@@ -52,6 +52,8 @@ class PageSmokeTest(unittest.TestCase):
         # 造数据：没有数据的 refresh 分支（空态）测不出 _card/_focus_card
         cls._cid = cls.cfg.add_countdown("冒烟倒计时", "2099-01-01", note="x")
         cls._pid = cls.cfg.add_plan("冒烟计划", "2099-01-01", note="y")
+        # 分类磁贴在首页是「无论有没有桌面项都先画」的，有分类才有磁贴可测
+        cls.cfg.add_category("冒烟分类")
         cls.app = None
 
     @classmethod
@@ -115,6 +117,40 @@ class PageSmokeTest(unittest.TestCase):
                 except Exception:
                     pass
                 app.destroy()
+
+
+    def test_home_tiles_are_rounded_surfaces(self):
+        """首页磁贴必须是圆角底座，不能再退回 tk.Button / tk.Frame。
+
+        那两个只能画直角：阴影按圆角算、本体是方的，四个角就会露出一圈
+        半透明的弧。这条同时守住「磁贴和卡片共用同一个圆角令牌」。
+        """
+        from gui import elevation
+        from gui.pages import DesktopPage
+        app = self._app()
+        page = None
+        try:
+            page = DesktopPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            tiles = []
+            for slot in page.grid_frame.winfo_children():
+                for w in slot.winfo_children():
+                    if isinstance(w, elevation.Surface):
+                        tiles.append(w)
+                    else:
+                        self.assertNotIsInstance(
+                            w, tk.Button, "磁贴还在用 tk.Button：它画不了圆角")
+            self.assertTrue(tiles, "首页一个磁贴都没画出来")
+            for t in tiles:
+                self.assertEqual(t._radius, elevation.RADIUS["md"],
+                                 "磁贴圆角和卡片不一致就是两种曲率")
+        finally:
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

@@ -326,6 +326,72 @@ require_tk = unittest.skipIf(tk is None or not _probe_display(),
 
 
 @require_tk
+class SurfaceTest(unittest.TestCase):
+    """磁贴底座：固定尺寸的圆角表面，换色只换图、选中只换描边。
+
+    Surface 之所以不是 Plate：Plate 的内容装在内嵌 Frame 里、要内缩一个
+    圆角半径，磁贴只有 96×108，内缩完就没地方放图标了。所以磁贴的内容
+    直接画在 Canvas 上，这里守住「底座本身」的几何和状态切换。
+    """
+
+    def setUp(self):
+        from gui.theme import get_theme
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.c = get_theme("light")
+
+    def tearDown(self):
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def _surface(self, pad=8, **kw):
+        return el.Surface(self.root, self.c, 96, 108, pad=pad, **kw)
+
+    def test_defaults_to_the_same_radius_as_card(self):
+        """不传 radius 时跟卡片一个值：同一屏不允许两种曲率。"""
+        self.assertEqual(self._surface()._radius, RADIUS["md"])
+
+    def test_size_includes_pad(self):
+        """画布要比磁贴大一圈 pad，圆角外的透明区才有地方放。"""
+        s = self._surface(pad=8)
+        self.assertEqual(int(s.cget("width")), 96 + 16)
+        self.assertEqual(int(s.cget("height")), 108 + 16)
+
+    def test_corners_are_cut_away(self):
+        """磁贴的四个角必须真的被切掉——直角底座会把白方块压在圆角阴影上。"""
+        m = 8
+        W, H = 96 + 2 * m, 108 + 2 * m
+        rgba = el._rgba(96, 108, RADIUS["md"], 1, m, "#000000", 0,
+                        fill=self.c["card"], border=self.c["border"], bw=1,
+                        dy=0)
+        self.assertEqual(_pixel(rgba, W, 0, 0)[3], 0)          # 图角透明
+        self.assertEqual(_pixel(rgba, W, m, m)[3], 0)          # 表面直角点被切掉
+        self.assertEqual(_pixel(rgba, W, W // 2, m)[3], 255)   # 顶边中点是实心
+
+    def test_fill_switch_keeps_geometry(self):
+        """hover 只换一张缓存图：不重排内容，磁贴不会闪。"""
+        s = self._surface()
+        before = s._photo
+        s.set_fill(self.c["panel_active"])
+        self.assertIsNot(s._photo, before)
+        self.assertEqual(int(s.cget("width")), 96 + 16)
+        self.assertEqual(int(s.cget("height")), 108 + 16)
+
+    def test_selected_swaps_border_only(self):
+        """选中态换的是描边那张图，不是 tk 的 highlightthickness（那是方的）。"""
+        s = self._surface()
+        plain = s._photo
+        s.set_selected(True)
+        self.assertIsNot(s._photo, plain)
+        s.set_selected(True)               # 幂等：同值不重画
+        self.assertIsNotNone(s._photo)
+        s.set_selected(False)
+        self.assertIsNotNone(s._photo)
+
+
+@require_tk
 class ShadowWidgetTest(unittest.TestCase):
     """Shadow 是个 Label，换档只换图、fit 只换尺寸，都不能改变自己的几何。"""
 

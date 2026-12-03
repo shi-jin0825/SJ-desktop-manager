@@ -312,14 +312,17 @@ def shadow_photo(master, w, h, radius=0, blur=None, color="#000000", peak=None,
 
 
 def plate_photo(master, w, h, radius, blur, color, peak, fill, border,
-                border_w=BORDER_W, dy=0):
+                border_w=BORDER_W, dy=0, margin=None):
     """阴影 + 圆角表面 + 描边 合成到一张 PNG（卡片底板）。
 
-    w/h 是**表面**尺寸，返回的图像四周各多出 MARGIN。
+    w/h 是**表面**尺寸，返回的图像四周各多出 margin（默认 MARGIN）。
+    peak=0 就是「只要表面、不要阴影」——磁贴静止态走这条，投影交给背后
+    那层 Shadow，不必为每个尺寸再渲染一次模糊。
     """
     w, h = max(1, int(w)), max(1, int(h))
     return _cached_photo(master, w, h, radius, blur, color, peak,
-                         fill, border, border_w, dy)
+                         fill, border, border_w, dy,
+                         MARGIN if margin is None else int(margin))
 
 
 def _bg_of(widget) -> str:
@@ -538,3 +541,77 @@ def card(parent, c: dict, level: str = "sm", radius: int = None,
     plate.pack(fill="both", expand=True)
     holder.plate = plate          # 换主题 / 调档 / 取尺寸的时候用得上
     return holder, plate.content
+
+
+# ---------------------------------------------------------------- 固定尺寸表面
+class Surface(tk.Canvas):
+    """固定尺寸的圆角表面（磁贴底座）：只画「填色 + 描边」，投影交给背后的 Shadow。
+
+    为什么磁贴不能用 Plate：Plate 的高度跟着内容走，内容装在内嵌 Frame 里，
+    而 Frame 是方的——要内缩一个圆角半径才不盖住角。磁贴只有 96×108，内缩
+    12 之后图标和名字就没地方放了。所以磁贴的内容（图标、文字、预览小图）
+    直接画在 Canvas 上，背景是一张带 alpha 的圆角 PNG，圆角自然露出来。
+
+    坐标约定：Canvas 比磁贴本身大一圈 pad（槽位给磁贴留的余量），表面落在
+    (pad, pad)，所有 create_* 都用这个图坐标系——pad 以内那圈就是圆角外的
+    透明区，露出的是槽位底色。
+
+    换底色只是换一张已经缓存的图（同尺寸同色全项目共用一张），不重排任何
+    内容，所以 hover 不会闪。
+    """
+
+    def __init__(self, master, c: dict, w: int, h: int, radius: int = None,
+                 fill: str = None, border: str = None,
+                 border_w: int = BORDER_W, pad: int = None, bg: str = None):
+        self._c = c
+        # 注意别叫 _w / _h：tkinter 的 BaseWidget 用 self._w 存控件路径名
+        self._sw, self._sh = max(1, int(w)), max(1, int(h))
+        self._radius = RADIUS["md"] if radius is None else int(radius)
+        self._fill = fill or c.get("card") or "#ffffff"
+        self._border = border
+        self._bw = int(border_w)
+        self._selected = False
+        self._img = None
+        self._photo = None
+        self.pad = MARGIN if pad is None else int(pad)
+        tk.Canvas.__init__(self, master, bd=0, highlightthickness=0,
+                           width=self._sw + 2 * self.pad,
+                           height=self._sh + 2 * self.pad,
+                           bg=bg or _bg_of(master))
+        self._repaint()
+
+    def _repaint(self) -> None:
+        border = self._c.get("accent") if self._selected else self._border
+        bw = max(2, self._bw) if self._selected else self._bw
+        photo = plate_photo(self, self._sw, self._sh, self._radius, 1,
+                            "#000000", 0, self._fill, border, bw, 0, self.pad)
+        if photo is None:
+            return
+        self._photo = photo
+        try:
+            if self._img is None:
+                self._img = self.create_image(0, 0, image=photo, anchor="nw")
+                self.tag_lower(self._img)
+            else:
+                self.itemconfigure(self._img, image=photo)
+        except tk.TclError:
+            pass
+
+    def set_fill(self, color: str) -> None:
+        """hover / 按下时换底色：只换图，不动任何内容。"""
+        if color == self._fill:
+            return
+        self._fill = color
+        self._repaint()
+
+    def set_selected(self, on: bool) -> None:
+        """选中态：描边换成强调色并加粗。
+
+        以前是 configure(highlightthickness=2)——Tk 的高亮框只能画矩形，
+        套在圆角磁贴上就是四个角露出来的方框。
+        """
+        on = bool(on)
+        if on == self._selected:
+            return
+        self._selected = on
+        self._repaint()

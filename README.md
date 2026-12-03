@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.14.3，累计 36 个版本，约 11,300 行 Python**，并配有 **103 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.14.3，累计 36 个版本，约 11,300 行 Python**，并配有 **109 项自动化测试** 与跨平台 CI。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -413,13 +413,15 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
-### v1.14.3 — 连续曲率圆角（squircle）：接缝消失
+### v1.14.3 — 连续曲率圆角（squircle）：卡片和磁贴的接缝都消失
 
 - 圆角从正圆弧换成 **squircle（超椭圆角）**：距离场里的「长度」用 p 次范数 `(|x|^p+|y|^p)^(1/p)` 代替欧氏范数。圆弧的曲率恒为 1/r，到接缝处从 0 一步跳到 1/r，曲率不连续就是那道看得见的折点；p=4 时接缝点二阶导全为 0，曲率从 0 连续长起来，圆角和直边是一整条曲线
 - 距离场除以梯度模长：p 次范数给的不是欧氏距离（角部 |∇| 只有 0.84），直接用会让模糊带在拐角窄 16%、像角上被捏了一把；归一化后直边外 3px 与 45° 边界外 3px 都正好是 3
 - 新增 `tokens.SQUIRCLE` 令牌：2 = 正圆弧（旧观感）、3 = 温和、4 = 默认、更大趋近直角；半径管「拐多急」，指数管「怎么拐过去」
+- **首页磁贴换成圆角底座**（`elevation.Surface`）：固定尺寸的 Canvas，画一张「表面 + 1px 描边」的圆角 PNG，图标与文字直接画在 Canvas 上（`Plate` 那套内嵌 Frame 要内缩一个圆角半径，96×108 的磁贴内缩完放不下图标）；阴影半径同步改成 `RADIUS["md"]`，两条弧才同心
+- 选中态从 `highlightthickness`（只能画矩形）改成在表面图里画圆角描边；图标 emoji 占位改画在图标的位置，真图标到位只切可见性、文字不跳行
 - p=2 逐位退化成旧实现（误差 1e-15），半径 0 仍是欧氏直角矩形
-- 测试 +3（共 103 项）：接缝点曲率必须为 0（圆弧是 0.5/r）、45° 边界比方弧鼓出 `r/2^(1/4)`、距离场归一化、p=2 逐位退化、r=0 保持直角矩形
+- 测试 +9（共 109 项）：接缝点曲率必须为 0（圆弧是 0.5/r）、45° 边界比方弧鼓出 `r/2^(1/4)`、距离场归一化、p=2 逐位退化、r=0 保持直角矩形；磁贴底座尺寸含余量、四角真的透明、换色不重排、选中换描边、圆角与卡片同值
 
 ### v1.14.2 — 同心圆角：卡片表面和投影用同一个圆心
 
@@ -470,7 +472,7 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#engineering-highlights)
-[![Tests](https://img.shields.io/badge/tests-103%20passing-success?style=flat-square)](#testing--ci)
+[![Tests](https://img.shields.io/badge/tests-109%20passing-success?style=flat-square)](#testing--ci)
 
 </div>
 
@@ -480,7 +482,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.14.3 across 36 releases, ~11,300 lines of Python, 103 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.14.3 across 36 releases, ~11,300 lines of Python, 109 automated tests**, and a cross-platform CI matrix.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 
