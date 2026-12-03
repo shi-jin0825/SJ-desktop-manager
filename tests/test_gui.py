@@ -177,5 +177,88 @@ class ThemeToggleTest(unittest.TestCase):
         btn.destroy()
 
 
+@require_tk
+class WheelRoutingTest(unittest.TestCase):
+    """滚轮全局入口只能有一个。
+
+    回归：ScrolledFrame 以前在 Enter 时 canvas.bind_all 抢滚轮、Leave 时
+    unbind_all 放开，而 unbind_all 删的是「all」标签上的绑定本身 —— 把 App
+    挂在同一标签上的全局处理器一起删了。表现是逛过一次设置页，回首页网格
+    就再也滚不动。
+    """
+
+    def setUp(self):
+        self.root = _root()
+        self.root.bind_all("<MouseWheel>", lambda e: None)   # 模拟 App 的全局入口
+
+    def tearDown(self):
+        try:
+            self.root.unbind_all("<MouseWheel>")
+        except tk.TclError:
+            pass
+
+    def test_scrolled_frame_keeps_global_binding(self):
+        from gui.widgets import ScrolledFrame
+        from gui.theme import get_theme
+        sc = ScrolledFrame(self.root, get_theme("light"))
+        sc.pack()
+        self.root.update_idletasks()
+        sc.canvas.event_generate("<Enter>")
+        self.root.update()
+        sc.canvas.event_generate("<Leave>")
+        self.root.update()
+        self.assertTrue(self.root.bind_all("<MouseWheel>"),
+                        "ScrolledFrame 进出一次，全局滚轮绑定就被删掉了")
+        sc.destroy()
+
+    def test_on_wheel_reports_whether_it_handled(self):
+        from gui.widgets import ScrolledFrame
+        from gui.theme import get_theme
+
+        class _Ev(object):
+            delta = -120
+
+        sc = ScrolledFrame(self.root, get_theme("light"))
+        self.root.update_idletasks()
+        sc._scrollable = False
+        self.assertFalse(sc.on_wheel(_Ev()), "滚不动时不能声称自己处理了")
+        sc._scrollable = True
+        self.assertTrue(sc.on_wheel(_Ev()))
+        sc.destroy()
+
+
+@require_tk
+class PetDragClampTest(unittest.TestCase):
+    """桌宠拖拽必须钳在屏幕内，否则拖出边缘就拿不回来。"""
+
+    class _Stub(object):
+        _dragging = (0, 0, 100, 100)      # 从 (100,100) 起拖
+        _sw, _sh = 1920, 1080
+        _win_w, _win_h = 200, 200
+        _bubble = None
+        _last_geo = None
+
+        def __init__(self):
+            self.x = self.y = 100.0
+            self._hist = []
+
+        def geometry(self, spec):
+            self.geo = spec
+
+    def test_drag_stays_inside_screen(self):
+        import types
+        from gui.pet import DesktopPet
+        max_x, max_y = 1920 - 200, 1080 - 200
+        cases = [(-9999, -9999, 0, 0),
+                 (9999, 9999, max_x, max_y),
+                 (9999, -9999, max_x, 0),
+                 (-9999, 9999, 0, max_y)]
+        for fx, fy, ex, ey in cases:
+            stub = self._Stub()
+            DesktopPet._on_move(stub, types.SimpleNamespace(x_root=fx, y_root=fy))
+            self.assertEqual((stub.x, stub.y), (ex, ey),
+                             "拖到 (%d,%d) 应钳到 (%d,%d)" % (fx, fy, ex, ey))
+
+
 if __name__ == "__main__":
     unittest.main()

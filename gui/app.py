@@ -29,7 +29,8 @@ from gui.tokens import (AVATAR, BTN_H, FS, NAV_H, NAV_H_MIN, NAV_H_SM,
 from gui.pages import PAGE_BY_KEY, DesktopPage, APP_VERSION
 from gui.navicons import IconLabel
 from gui.widgets import (center_window, fit_label, load_image_file, hline,
-                         IconButton, ModernButton, RoundedEntry, Tooltip)
+                         IconButton, ModernButton, RoundedEntry, ScrolledFrame,
+                         Tooltip)
 
 APP_TITLE = "墨墨桌面管理助手"
 # 窗口尺寸也随 DPI 缩放：字体在高分屏上被 Tk 放大，窗口、下限不同步的话
@@ -1162,12 +1163,27 @@ class App(tk.Tk):
         self.refresh_current_page()
 
     def _on_wheel(self, event):
-        """鼠标滚轮转发给当前页面的画布（首页网格）。
+        """全局唯一的滚轮入口（"all" 级只绑这一处）。
 
-        bind_all 会收到应用内「所有」控件的滚轮事件——设置页、弹窗、
-        对话框里滚动鼠标时不许连带滚动背后的首页网格，所以先确认事件
-        确实发生在 canvas 自己（或它的后代）上。
+        指针悬在哪个 ScrolledFrame 上就滚哪个；不在任何 ScrolledFrame 上时，
+        才考虑转发给当前页面的画布（首页网格）。bind_all 会收到应用内「所有」
+        控件的滚轮事件——设置页、弹窗、对话框里滚动鼠标时不许连带滚动背后的
+        首页网格，所以两条路都先做命中判断。
+
+        以前 ScrolledFrame 自己在 Enter/Leave 里 bind_all / unbind_all 抢滚轮，
+        而 unbind_all 会把「all」标签上的绑定整条删掉，连这里的全局处理器一起
+        带走 —— 逛过一次设置页，首页网格就永久滚不动了。
         """
+        # 1) 落在可滚动容器上：交给它自己滚（指针可能停在内层控件上，向上找）
+        w = self.winfo_containing(event.x_root, event.y_root)
+        while w is not None:
+            if isinstance(w, ScrolledFrame):
+                if w.on_wheel(event):
+                    return "break"
+                break       # 是滚动容器但内容没超出：别穿透到背后的首页网格
+            w = getattr(w, "master", None)
+
+        # 2) 否则只认落在当前页面画布（或其后代）上的事件
         canvas = getattr(getattr(self, "current_page", None), "canvas", None)
         if canvas is None:
             return

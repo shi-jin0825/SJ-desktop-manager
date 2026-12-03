@@ -774,7 +774,6 @@ class ScrolledFrame(tk.Frame):
         self.C = dict(c or {})
         self.center = center
         self._scrollable = False
-        self._wheel_bound = False
 
         self.canvas = tk.Canvas(self, bg=c.get("app_bg", "#ffffff"),
                                 highlightthickness=0)
@@ -795,8 +794,6 @@ class ScrolledFrame(tk.Frame):
 
         self.body.bind("<Configure>", self._on_body)
         self.canvas.bind("<Configure>", self._on_canvas)
-        self.canvas.bind("<Enter>", self._bind_wheel)
-        self.canvas.bind("<Leave>", self._unbind_wheel)
         self.scrollbar.bind("<Enter>", lambda e: self._hover(True))
         self.scrollbar.bind("<Leave>", lambda e: self._hover(False))
 
@@ -844,27 +841,19 @@ class ScrolledFrame(tk.Frame):
                 else self.C.get("scroll_thumb", "#cccccc"))
 
     # ---- 滚轮 ----
-    def _bind_wheel(self, _=None):
-        # 只有指针在这个区域里时才占用滚轮（全局 bind_all，离开就放开）
-        self._wheel_bound = True
-        self.canvas.bind_all("<MouseWheel>", self._on_wheel)
-
-    def _unbind_wheel(self, _=None):
-        if self._wheel_bound:
-            self._wheel_bound = False
-            try:
-                self.canvas.unbind_all("<MouseWheel>")
-            except tk.TclError:
-                pass
-
-    def _on_wheel(self, event):
-        if self._scrollable:
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120.0)) or -1,
-                                     "units")
-        return "break"
+    # 这里不自己 bind_all：全局只留 App 一个入口（App._on_wheel），命中谁就
+    # 由谁处理。以前的写法是 Enter 时 canvas.bind_all 抢过滚轮、Leave 时
+    # unbind_all 放开，但 unbind_all 删的是「all」标签上的那条绑定本身 ——
+    # 连 App 挂在同一标签上的全局处理器一起删掉。表现：逛过一次设置页（或
+    # 任何一个可滚页面）回首页，磁贴网格就再也滚不动了。
+    def on_wheel(self, event) -> bool:
+        """吃掉落在本区域上的滚轮；滚不动（内容没超出）返回 False 让上层另找。"""
+        if not self._scrollable:
+            return False
+        self.canvas.yview_scroll(int(-1 * (event.delta / 120.0)) or -1, "units")
+        return True
 
     def destroy(self):
-        self._unbind_wheel()
         super().destroy()
 
 

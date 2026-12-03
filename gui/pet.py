@@ -920,8 +920,13 @@ class DesktopPet(tk.Toplevel):
         if not self._dragging:
             return
         gx, gy, ox, oy = self._dragging
-        self.x = ox + (e.x_root - gx)
-        self.y = oy + (e.y_root - gy)
+        # 钳在屏幕可视区内：不钳的话能把墨墨拖出屏幕边缘，之后就再也抓不回来
+        # （窗口带点击穿透 + 贴边后部分环境连光标都抓不住），只能重启进程。
+        # 横向上下限与落地物理的墙壁判定（0 ~ _sw - _win_w）保持一致。
+        nx = ox + (e.x_root - gx)
+        ny = oy + (e.y_root - gy)
+        self.x = min(max(0.0, nx), max(0.0, self._sw - self._win_w))
+        self.y = min(max(0.0, ny), max(0.0, self._sh - self._win_h))
         self.geometry(f"+{int(self.x)}+{int(self.y)}")
         self._last_geo = (int(self.x), int(self.y))
         if getattr(self, "_bubble", None) is not None:
