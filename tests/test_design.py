@@ -144,6 +144,25 @@ class ContrastTest(unittest.TestCase):
             self.assertGreaterEqual(round(fill_on_track, 2), 3.0,
                                     "%s: fill/track = %.2f" % (name, fill_on_track))
 
+    def test_danger_text_is_aa(self):
+        """删除按钮的红色文字是靠色相表态的，明度必须先过 AA 才算合格。
+
+        浅色 danger 8.08:1 / 深色 7.44:1（卡片上）——换主题、调色板时这条
+        不达标，就说明红色被调得太亮或太淡，字会糊在底色里。
+        """
+        for name, c in THEMES.items():
+            for s in SURFACE_KEYS:
+                r = contrast(c["danger"], c[s])
+                self.assertGreaterEqual(
+                    round(r, 2), 4.5, "%s: danger on %s = %.2f" % (name, s, r))
+
+    def test_danger_outranks_ok_and_warn(self):
+        """语义优先级不能被主题翻转掉：danger 永远是最醒目的一档。"""
+        for name, c in THEMES.items():
+            d = contrast(c["danger"], c["card"])
+            self.assertGreater(d, contrast(c["ok"], c["card"]), name)
+            self.assertGreater(d, contrast(c["warn"], c["card"]), name)
+
     def test_aliases_point_at_same_value(self):
         for name, c in THEMES.items():
             for old, new in ALIASES.items():

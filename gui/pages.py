@@ -79,7 +79,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.2"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.3"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -280,15 +280,19 @@ class BasePage(tk.Frame):
 
         以前卡片里用的是原生 tk.Button（直角、纯色、9 号字），和工具栏的
         渐变胶囊并排出现时，同一个界面里像两个不同的 App。
-        actions: [(文字, 命令)] 或 [(文字, 命令, 是否主操作)]
+        actions: [(文字, 命令)] 或 [(文字, 命令, 样式)]
+        样式：True / "primary" 主操作；"danger" 删除这类破坏性操作；
+        其余（含省略）为普通表面胶囊。
         """
         c = self.C
         row = tk.Frame(parent, bg=c["card_bg"])
         row.pack(side=side, anchor="n")
         for item in actions:
             text, cmd = item[0], item[1]
-            primary = item[2] if len(item) > 2 else False
-            ModernButton(row, text=text, command=cmd, c=c, primary=primary,
+            style = item[2] if len(item) > 2 else None
+            ModernButton(row, text=text, command=cmd, c=c,
+                         primary=style is True or style == "primary",
+                         danger=style == "danger",
                          height=BTN_H_SM, padx=SP["md"],
                          font=font(FS["sm"]), icon_size=16,
                          bg=c["card_bg"]).pack(side="left", padx=SP["xs"])
@@ -1307,12 +1311,14 @@ class DesktopPage(BasePage):
 
         bar = tk.Frame(win, bg=c["dialog_bg"])
         bar.pack(fill="x", padx=SP["md"], pady=SP["sm"])
-        for icon, text, cmd, primary in (
-                ("folder", "新建", do_add, True),
-                ("gear", "重命名", do_rename, False),
-                ("close", "删除", do_delete, False)):
+        for icon, text, cmd, style in (
+                ("folder", "新建", do_add, "primary"),
+                ("gear", "重命名", do_rename, None),
+                ("close", "删除", do_delete, "danger")):
             ModernButton(bar, text=text, command=cmd, c=c, icon=icon,
-                         primary=primary).pack(side="left", padx=SP["xs"])
+                         primary=style == "primary",
+                         danger=style == "danger").pack(side="left",
+                                                        padx=SP["xs"])
         ModernButton(bar, text="关闭", command=win.destroy, c=c,
                      ).pack(side="right")
 
@@ -1403,7 +1409,7 @@ class CategoriesPage(BasePage):
         self._card_buttons(card, (
             ("打开", lambda: self._open(category), True),
             ("重命名", lambda: self._rename(category)),
-            ("删除", lambda: self._delete(category)),
+            ("删除", lambda: self._delete(category), "danger"),
         ))
 
     def _open(self, category):
@@ -2393,7 +2399,7 @@ class CountdownPage(BasePage):
             w.bind("<ButtonRelease-1>", lambda e, p=pid: self._drag_drop(e, p))
 
         acts = (("编辑", lambda pid=pid: self._edit_plan(pid)),
-                ("删除", lambda pid=pid: self._delete_plan(pid), True))
+                ("删除", lambda pid=pid: self._delete_plan(pid), "danger"))
         self._card_buttons(card, acts)
 
     def _check_box(self, parent, item):
@@ -2602,7 +2608,7 @@ class CountdownPage(BasePage):
         cid = item.get("id")
         # 注意：必须用默认参数锁住 cid，否则 lambda 捕获循环变量会删错条目
         acts = (("编辑", lambda cid=cid: self._edit(cid)),
-                ("删除", lambda cid=cid: self._delete(cid), True))
+                ("删除", lambda cid=cid: self._delete(cid), "danger"))
         self._card_buttons(parent, acts)
 
         if card is None:

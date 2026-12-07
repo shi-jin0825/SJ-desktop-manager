@@ -206,7 +206,7 @@ class ModernButton(tk.Canvas):
 
     def __init__(self, master, text="", command=None, c=None, primary=False,
                  icon=None, height=BTN_H_LG, padx=BTN_PAD, font=None,
-                 icon_size=px(18), bg=None, ghost=False):
+                 icon_size=px(18), bg=None, ghost=False, danger=False):
         c = dict(c or {})
         self.c = c
         # 胶囊边缘抗锯齿要往「所在底色」上混：放在卡片里就得用 card_bg，
@@ -214,6 +214,7 @@ class ModernButton(tk.Canvas):
         self.bg = bg or c.get("app_bg", "#eeeeee")
         self.primary = primary
         self.ghost = ghost
+        self.danger = danger
         self.text = text
         self.command = command
         self.icon = icon if icon in ICONS else None
@@ -280,6 +281,18 @@ class ModernButton(tk.Canvas):
             top = c.get("accent_hover") if self._hover else c.get("accent")
             bot = c.get("accent_2_hover") if self._hover else c.get("accent_2")
             fg = c.get("accent_fg", "#ffffff")
+        elif self.danger:
+            # 破坏性操作（删除）：保留表面色胶囊的形状，但整套色彩换到 danger。
+            # 不做整块实心红——分类 / 计划 / 倒计时每张卡右边都有一个「删除」，
+            # 实心红会在列表里连成一片，反而把真正要看的「打开」压下去。
+            # 这里靠文字色 + 描边 + hover 时渗出的淡红来表态：静止时红字、
+            # 悬停时底色往 danger 渗 22%，深浅两套主题都不需要额外新色。
+            dg = c.get("danger", "#99202e")
+            base = c.get("panel_hover", "#ecf0f7") if self._hover \
+                else c.get("panel_bg", "#ffffff")
+            top = base
+            bot = mix(base, dg, 0.22 if self._hover else 0.10)
+            fg = dg if self._hover else mix(c.get("text", "#333333"), dg, 0.82)
         elif self.ghost:
             # 弱操作：静止态连填充和描边都不画，看起来就是一段纯文字；
             # hover 才浮出一块淡底，告诉用户「这里能点」。若静止态也铺一层
@@ -303,6 +316,9 @@ class ModernButton(tk.Canvas):
             top, bot = mix(top, "#000000", 0.12), mix(bot, "#000000", 0.12)
         if self.primary:
             border = mix(bot, "#000000", 0.10)
+        elif self.danger:
+            border = mix(base, c.get("danger", "#99202e"),
+                         0.60 if self._hover else 0.45)
         elif self.ghost:
             border = c.get("border", "#d5dbe9") if self._hover else bot
         else:

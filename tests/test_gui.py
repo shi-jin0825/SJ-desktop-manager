@@ -91,6 +91,28 @@ class CapsuleButtonTest(unittest.TestCase):
         self.assertNotIn("oval", kinds)        # 圆不能再是独立的椭圆图元
         btn.destroy()
 
+    def test_danger_variant_uses_danger_color(self):
+        """破坏性按钮（删除）必须是红色语义，不能被当成普通/主操作按钮。"""
+        from gui.widgets import ModernButton
+        from gui.theme import get_theme
+        c = get_theme("light")
+        root = _root()
+        normal = ModernButton(root, text="删除", c=c, bg=c["card"])
+        danger = ModernButton(root, text="删除", c=c, bg=c["card"], danger=True)
+        primary = ModernButton(root, text="删除", c=c, bg=c["card"], primary=True)
+        self.assertEqual(normal._colors()[2], c["text"])      # 普通：正文色
+        self.assertNotEqual(danger._colors()[2], c["text"])   # 危险：不再用正文色
+        self.assertNotEqual(danger._colors()[2], c["accent"]) # 也不是强调色
+        # 描边往 danger 偏，和主操作（往 accent 偏）能分开
+        self.assertNotEqual(danger._colors()[3], primary._colors()[3])
+        # hover 时底色往 danger 渗，不是往 accent 渗
+        danger._hover = True
+        top, bot, fg, _ = danger._colors()
+        self.assertNotEqual(top, bot)                          # 仍是渐变胶囊
+        self.assertEqual(fg, c["danger"])                      # hover 走满色红
+        for b in (normal, danger, primary):
+            b.destroy()
+
 
 @require_tk
 class TileScaleTest(unittest.TestCase):
