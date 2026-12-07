@@ -1198,17 +1198,23 @@ class App(tk.Tk):
             pass
 
     def _quit(self):
-        if messagebox.askyesno("退出", f"确定要退出{APP_TITLE}吗？"):
-            self._quitting = True
-            self._pomo_stop_tick()
+        """退出程序。
+
+        不再弹「确定要退出吗」确认框：这是个常驻工具，退出成本很低
+        （配置与窗口位置都已持久化），每次都拦一道反而碍事。
+        收尾动作一个都不能少——番茄钟停表、热键注销、桌宠状态落盘、
+        窗口大小位置保存，缺一项都会让下次启动表现异常。
+        """
+        self._quitting = True
+        self._pomo_stop_tick()
+        try:
+            self.hk.unregister()
+        except Exception:
+            pass
+        if self.pet_active():
             try:
-                self.hk.unregister()
+                self._pet.on_close()
             except Exception:
                 pass
-            if self.pet_active():
-                try:
-                    self._pet.on_close()
-                except Exception:
-                    pass
-            self._save_geometry()
-            self.destroy()
+        self._save_geometry()
+        self.destroy()

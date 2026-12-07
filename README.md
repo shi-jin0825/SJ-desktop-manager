@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#技术架构与工程亮点)
-[![Version](https://img.shields.io/badge/version-v1.15.0-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.15.0)
+[![Version](https://img.shields.io/badge/version-v1.15.1-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.15.1)
 [![Tests](https://img.shields.io/badge/tests-62%20passing-success?style=flat-square)](#测试与持续集成)
 [![CI](https://img.shields.io/github/actions/workflow/status/shi-jin0825/SJ-desktop-manager/tests.yml?style=flat-square&label=CI)](https://github.com/shi-jin0825/SJ-desktop-manager/actions/workflows/tests.yml)
 [![Code Size](https://img.shields.io/badge/code%20size-~10.3k%20LOC-informational?style=flat-square)](#项目结构)
@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.15.0，累计 38 个版本，约 13,000 行 Python**，并配有 **112 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.15.1，累计 39 个版本，约 13,000 行 Python**，并配有 **112 项自动化测试** 与跨平台 CI。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -415,6 +415,12 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
+### v1.15.1 — 退出不再拦一道「确定要退出吗」
+
+- 去掉退出确认弹窗：侧栏「退出」与窗口关闭按钮共用 `App._quit`，一处改动两边生效
+- 收尾动作（番茄钟停表、热键注销、桌宠状态落盘、窗口几何保存）全部保留，只删掉 `askyesno` 那层判断
+- 测试 112 项全绿
+
 ### v1.15.0 — 首页操作分级 + 磁贴重排：主操作分得清，图标不再「破洞」
 
 - 工具栏从一档变三档：`primary`（强调色渐变）→ 默认（表面色胶囊）→ `weak`（无填充纯文字），且 `primary` / `weak` 支持多选；首页改为「新建分类 + 桌面宠物」双主操作前置、「刷新」退到最后并去掉填充
@@ -493,7 +499,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.15.0 across 38 releases, ~13,000 lines of Python, 112 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.15.1 across 39 releases, ~13,000 lines of Python, 112 automated tests**, and a cross-platform CI matrix.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 
