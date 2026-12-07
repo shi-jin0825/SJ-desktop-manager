@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 6 个测试文件，100 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 7 个测试文件，138 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -324,11 +324,12 @@ SJ-desktop-manager/
 │   ├── navicons.py          #   侧边栏线性图标
 │   └── category_ops.py      #   分类交互编排
 │
-├── tests/                   # 134 项自动化测试
+├── tests/                   # 138 项自动化测试
 │   ├── test_core.py         #   配置 / 扫描 / 倒计时 / 撤销
 │   ├── test_ai_client.py    #   AI 客户端错误分支（含 Mock 网络）
 │   ├── test_gui.py          #   GUI 冒烟
 │   ├── test_pages_smoke.py  #   页面实例化冒烟
+│   ├── test_reveal.py       #   扩散动画的缓动 / 图像编码
 │   └── test_design.py       #   设计令牌一致性
 │
 ├── tools/                   # 构建与素材生成脚本（不进入运行时）

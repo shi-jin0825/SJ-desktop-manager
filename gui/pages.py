@@ -78,7 +78,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.17.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.17.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -403,6 +403,10 @@ class DesktopPage(BasePage):
     title = "桌面首页"
     subtitle = "像手机桌面一样管理你的桌面图标"
 
+    # 上一轮布局算出的画布宽度：换主题重建外壳时几何还没落实，靠它先把
+    # 磁贴尺寸定准，避免首帧按基准尺寸画大了再缩回去（见 _first_paint）
+    _last_canvas_w = 0
+
     def __init__(self, master, app):
         self.items = []
         self.cols = COLS
@@ -475,7 +479,11 @@ class DesktopPage(BasePage):
         self._grid_win = sc._win
         self.grid_frame.bind("<Configure>", self._on_grid_configure)
         self.canvas.bind("<Configure>", self._on_canvas_resize)
-        self.refresh()
+        # 首帧先定尺寸再画：这时候画布宽度还是 1（ScrolledFrame 刚 pack，几何
+        # 要等一轮 idle 才算得出来），按基准尺寸直接 refresh 会先画一遍大磁贴，
+        # 等 Configure 到齐再缩回真实尺寸——换主题重建外壳时看到的就是中间那
+        # 几个磁贴先撑大再缩回。交给 _first_paint 处理。
+        self._first_paint()
 
     def on_show(self):
         """切回首页只重排已有数据，不重新扫描桌面（F5 / 刷新按钮才重扫）。"""
@@ -639,6 +647,32 @@ class DesktopPage(BasePage):
         self._update_selbar()
 
     # ---- 自适应布局 ----
+    def _first_paint(self):
+        """首帧：先定好磁贴尺寸，再画第一遍。
+
+        ScrolledFrame 刚 pack 时画布宽度还是 1，几何要等一轮 idle 才算得出来
+        （换主题重建外壳时 update_idletasks 也拿不到）。这时按基准尺寸画一遍，
+        等 Configure 到齐再缩回真实尺寸——看到的就是磁贴先撑大再缩回。
+        趁壳子重建时窗口尺寸不会变，直接沿用上一轮算出的画布宽度先把度量定好，
+        磁贴就一次到位；真拿不到才退回基准尺寸（只在首次启动时发生）。
+        """
+        had_job = self._relayout_job is not None
+        w = self.canvas.winfo_width()
+        if w <= 1:
+            w = type(self)._last_canvas_w
+        if w > 1:
+            cols, tile_w = self._plan(w)
+            self.cols = cols
+            self._apply_metrics(tile_w)
+        self.refresh()
+        # 这次 refresh 已经按最终尺寸画过了，Configure 顺带排的那次重排作废
+        if not had_job and self._relayout_job is not None:
+            try:
+                self.after_cancel(self._relayout_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._relayout_job = None
+
     def _on_grid_configure(self, event=None):
         ch = self.canvas.winfo_height()
         fh = self.grid_frame.winfo_reqheight()
@@ -657,6 +691,7 @@ class DesktopPage(BasePage):
             else self.canvas.winfo_width()
         if w <= 1:
             return
+        type(self)._last_canvas_w = w       # 给下一次重建留个宽度（见 _first_paint）
         self.canvas.itemconfigure(self._grid_win, width=w)
         cols, tile_w = self._plan(w)
         # 列数或磁贴尺寸变了才重排：拖动窗口时每次像素变化都重建网格会卡

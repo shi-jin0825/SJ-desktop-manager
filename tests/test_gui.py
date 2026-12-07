@@ -154,6 +154,85 @@ class TileScaleTest(unittest.TestCase):
 
 
 @require_tk
+class FirstPaintTest(unittest.TestCase):
+    """首帧不能按基准尺寸画大了再缩回去（换主题时磁贴会「撑大→缩回」）。
+
+    外壳重建时画布宽度还是 1，靠上一轮记住的宽度先把度量定准。这里只验证
+    _first_paint 的接线，不真的建页面：_plan / _apply_metrics / refresh 全打桩。
+    """
+
+    @staticmethod
+    def _stub(canvas_w, cached):
+        from gui.pages import DesktopPage
+
+        class _Cfg(object):
+            def get_setting(self, key, default=None):
+                return default
+
+        class _Stub(DesktopPage):
+            _last_canvas_w = cached
+
+            def __init__(self):
+                self.cfg = _Cfg()
+                self.cols = 8
+                self.tile_w = 208
+                self._relayout_job = None
+                self._grid_win = "grid"
+                self.applied = []
+                self.painted = 0
+                self.cancelled = []
+                self.canvas = type("C", (), {
+                    "winfo_width": lambda s: canvas_w,
+                    "itemconfigure": lambda s, *a, **k: None})()
+
+            def _apply_metrics(self, tile_w):
+                self.applied.append(tile_w)
+                self.tile_w = tile_w
+
+            def refresh(self, rescan=True):
+                # Configure 在重建过程中排的那次重排（150ms 后才跑）
+                self.painted += 1
+                self._relayout_job = "relayout"
+
+            def after_cancel(self, job):
+                self.cancelled.append(job)
+
+            def after(self, delay, fn=None):
+                return "job-next"
+
+        return _Stub()
+
+    def test_uses_cached_width_before_canvas_is_ready(self):
+        """画布还没宽度时按上一轮的宽度定尺寸，磁贴首帧就是最终大小。"""
+        page = self._stub(canvas_w=1, cached=1052)
+        page._first_paint()
+        self.assertEqual(page.applied, [page._plan(1052)[1]])
+        self.assertEqual(page.cols, page._plan(1052)[0])
+        self.assertEqual(page.painted, 1)
+
+    def test_no_cache_falls_back_to_base_size(self):
+        """首次启动没有历史宽度：仍然要画出来，只是尺寸可能跟着再调一次。"""
+        page = self._stub(canvas_w=1, cached=0)
+        page._first_paint()
+        self.assertEqual(page.applied, [])
+        self.assertEqual(page.painted, 1)
+
+    def test_cancels_redundant_relayout(self):
+        """首帧已经按最终尺寸画过了，Configure 排的那次重排必须撤掉，
+        否则 150ms 后再整表重建一次——又是一次闪烁。"""
+        page = self._stub(canvas_w=1, cached=1052)
+        page._first_paint()
+        self.assertIsNone(page._relayout_job)
+        self.assertEqual(page.cancelled, ["relayout"])
+
+    def test_resize_records_width_for_next_rebuild(self):
+        page = self._stub(canvas_w=1, cached=0)
+        event = type("E", (), {"width": 980})()
+        page._on_canvas_resize(event)
+        self.assertEqual(type(page)._last_canvas_w, 980)
+
+
+@require_tk
 class ThemeToggleTest(unittest.TestCase):
     """顶栏深浅色切换：图标跟着主题走，按钮能真的画出东西。"""
 
