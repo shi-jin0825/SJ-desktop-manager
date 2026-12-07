@@ -78,7 +78,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.16.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.17.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -350,31 +350,46 @@ class BasePage(tk.Frame):
         # 必须 expand：空容器请求宽度是 0，不撑开的话它永远量不到宽度，
         # 按钮也就永远不会创建（先有宽度才有按钮，不是先有按钮才有宽度）
         grid.pack(side="left", fill="x", expand=True)
-        state = {"w": 0}
+        state = {"w": 0, "tries": 0}
 
         def relayout(_=None):
-            w = grid.winfo_width()
-            if w <= 1:
-                return
-            if w == state["w"] and grid.winfo_children():
-                return
-            state["w"] = w
-            for child in grid.winfo_children():
-                child.destroy()
+            try:
+                if not grid.winfo_exists():
+                    return
+                w = grid.winfo_width()
+                if w <= 1:
+                    # Configure 只来一次，此刻量不到宽度就得自己再排一轮：
+                    # 直接 return 的话按钮永远不会被创建。换主题时整个外壳
+                    # 重建，个别时刻 Configure 会早于实际布局派发，工具栏就
+                    # 整条空掉。最多等 1s，之后不再重试。
+                    if state["tries"] < 60:
+                        state["tries"] += 1
+                        grid.after(16, relayout)
+                    return
+                state["tries"] = 0
+                if w == state["w"] and grid.winfo_children():
+                    return
+                state["w"] = w
+                for child in grid.winfo_children():
+                    child.destroy()
 
-            btns = []
-            for spec in items:
-                icon, text, cmd, primary = spec[:4]
-                ghost = spec[4] if len(spec) > 4 else False
-                btns.append(ModernButton(grid, text=text, command=cmd, c=self.C,
-                                         icon=icon, primary=primary, ghost=ghost))
+                btns = []
+                for spec in items:
+                    icon, text, cmd, primary = spec[:4]
+                    ghost = spec[4] if len(spec) > 4 else False
+                    btns.append(ModernButton(grid, text=text, command=cmd,
+                                             c=self.C, icon=icon,
+                                             primary=primary, ghost=ghost))
 
-            gap = SP["md"]
-            rows = plan_button_rows([b.W for b in btns], gap, w)
-            for row, idxs in enumerate(rows):
-                for col, i in enumerate(idxs):
-                    btns[i].grid(row=row, column=col, padx=(SP["none"], gap),
-                                 pady=(SP["none"], SP["sm"]), sticky="w")
+                gap = SP["md"]
+                rows = plan_button_rows([b.W for b in btns], gap, w)
+                for row, idxs in enumerate(rows):
+                    for col, i in enumerate(idxs):
+                        btns[i].grid(row=row, column=col,
+                                     padx=(SP["none"], gap),
+                                     pady=(SP["none"], SP["sm"]), sticky="w")
+            except tk.TclError:
+                return
 
         grid.bind("<Configure>", relayout)
         return grid
@@ -2926,7 +2941,9 @@ class SettingsPage(BasePage):
                 pet._set_face("idle")
 
     def _pick_theme(self):
-        self.app._apply_theme(self.var.get())
+        # 走 switch_theme 而不是 _apply_theme：设置页里选主题也要有扩散动画，
+        # 圆心仍是顶栏那颗主题按钮（主题切换在界面上的位置就那一个）
+        self.app.switch_theme(self.var.get())
 
     def _pick_tile_size(self):
         """改磁贴尺寸档位：写进配置，并让已缓存的首页立刻重排一次。"""

@@ -182,6 +182,42 @@ class ThemeToggleTest(unittest.TestCase):
 
 
 @require_tk
+class ToolbarRelayoutTest(unittest.TestCase):
+    """工具栏按钮：容器量到宽度后必须建出来，且宽度不变时不能反复重建。
+
+    回归：按钮是靠 <Configure> 触发 relayout 才创建的，量不到宽度时原来
+    直接 return —— 换主题重建整个外壳时，Configure 有几率早于实际布局
+    派发，工具栏就整条空着。用户看到的是「有顶栏、没按钮」的首页，而且
+    不报错、重启也一样（网格记录下的宽度是 1）。
+    """
+
+    ITEMS = [(None, "刷新", lambda: None, False, True),
+             (None, "打开桌面", lambda: None, False, False)]
+
+    def test_buttons_appear_and_stay(self):
+        from gui.pages import BasePage
+        from gui.theme import get_theme
+        root = _root()
+        root.deiconify()                     # 隐藏窗口的宽度永远是 1
+        holder = tk.Frame(root)
+        holder.pack(fill="x")
+        stub = type("Stub", (), {"C": get_theme("light"),
+                                 "_button_row": BasePage._button_row})()
+        grid = stub._button_row(holder, self.ITEMS)
+        try:
+            root.update()
+            first = grid.winfo_children()
+            self.assertEqual(len(first), 2, "容器有宽度后按钮必须建出来")
+            root.update()
+            self.assertEqual(grid.winfo_children(), first,
+                             "宽度没变还重建按钮的话，每次重绘都会新建一批控件")
+        finally:
+            grid.destroy()
+            holder.destroy()
+            root.withdraw()
+
+
+@require_tk
 class WheelRoutingTest(unittest.TestCase):
     """滚轮全局入口只能有一个。
 

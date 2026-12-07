@@ -28,6 +28,7 @@ from gui.tokens import (AVATAR, BTN_H, FS, NAV_H, NAV_H_MIN, NAV_H_SM,
                         SIDEBAR_W_MINI, SP, TEXT_PAD, TOPBAR_H, px)
 from gui.pages import PAGE_BY_KEY, DesktopPage, APP_VERSION
 from gui.navicons import IconLabel
+from gui import reveal
 from gui.widgets import (center_window, fit_label, load_image_file, hline,
                          IconButton, ModernButton, RoundedEntry, ScrolledFrame,
                          Tooltip)
@@ -824,7 +825,26 @@ class App(tk.Tk):
 
     def toggle_theme(self):
         """一键切换深浅色：顶栏按钮与 Ctrl+Shift+D 共用这一个入口。"""
-        self._apply_theme("light" if self.theme_name == "dark" else "dark")
+        self.switch_theme("light" if self.theme_name == "dark" else "dark")
+
+    def switch_theme(self, name: str):
+        """带圆形扩散的主题切换：从主题按钮处铺满整页。
+
+        扩散圆心取主题按钮的中心（快捷键触发时也是同一个点——它就是「主题
+        切换」这个动作在界面上的位置）。抓图/建窗失败时 ``reveal.play`` 会
+        安静地退化成直接切换，这里不用分支。
+        """
+        if name == self.theme_name:
+            return
+        if getattr(self, "_iris_overlay", None) is not None:
+            # 上一次扩散还没播完：不叠第二层覆盖层。此时屏幕上是「新界面 +
+            # 一圈旧图」，再截一次图会把这张混合画面当成旧界面存下来，
+            # 越点越乱——直接瞬切到底，状态永远是干净的。
+            reveal.abort(self)
+            self._apply_theme(name)
+            return
+        origin = reveal.origin_of(self, getattr(self, "theme_btn", None))
+        reveal.play(self, origin, lambda: self._apply_theme(name))
 
     def _on_theme_hotkey(self, event=None):
         self.toggle_theme()
