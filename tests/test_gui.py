@@ -533,6 +533,54 @@ class PetDragClampTest(unittest.TestCase):
 
 
 @require_tk
+class ScrollTopGapTest(unittest.TestCase):
+    """滚动容器：内容从顶部固定留白处开始排，滚动区必须从 0 起算。
+
+    回归：首页原来用「内容少就垂直居中」，1169 高的画布里放 264 高的三个
+    磁贴，上下各空 450，第一眼像还没加载完。改成 top_gap 后还要保证滚动区
+    从 0 起算——从留白处起算的话，滚到顶时那段留白会被吃掉，内容像往上
+    跳了一截。
+    """
+
+    def _build(self, top_gap, rows):
+        from gui.widgets import ScrolledFrame
+        from gui.theme import get_theme
+        root = _root()
+        root.deiconify()
+        root.geometry("900x700")
+        sc = ScrolledFrame(root, get_theme("light"), top_gap=top_gap)
+        sc.pack(fill="both", expand=True)
+        for i in range(rows):
+            tk.Label(sc.body, text="tile %d" % i, width=8, height=3).grid(
+                row=i, column=0)
+        root.update()
+        return sc
+
+    def test_content_starts_at_top_gap(self):
+        sc = self._build(16, 1)
+        self.assertEqual(int(sc.canvas.coords(sc._win)[1]), 16)
+        sr = [int(v) for v in sc.canvas.cget("scrollregion").split()]
+        self.assertEqual(sr[0], 0)
+        self.assertEqual(sr[1], 0, "滚动区从留白处起算会把那段空白吃掉")
+        self.assertGreaterEqual(sr[3], sc.canvas.winfo_height(),
+                                "内容不满一屏时滚动区也要撑满可视区")
+        self.assertFalse(sc._scrollable)
+        sc.destroy()
+
+    def test_tall_content_ends_exactly_at_content(self):
+        sc = self._build(16, 30)
+        sr = [int(v) for v in sc.canvas.cget("scrollregion").split()]
+        self.assertEqual(sr[3], 16 + sc.body.winfo_reqheight())
+        self.assertTrue(sc._scrollable, "内容超出一屏必须能滚")
+        sc.destroy()
+
+    def test_no_gap_means_flush_top(self):
+        sc = self._build(0, 1)
+        self.assertEqual(int(sc.canvas.coords(sc._win)[1]), 0)
+        sc.destroy()
+
+
+@require_tk
 class TopbarOwnerTest(unittest.TestCase):
     """顶栏副标题只认当前页的写入。
 

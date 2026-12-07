@@ -36,6 +36,7 @@ MIN_COLS = 4        # 每行最少数量
 MAX_COLS = 16       # 每行最多数量（窗口放大时自动增加）
 TILE_PADX = px(8)
 TILE_PADY = px(8)
+GRID_TOP_GAP = SP["lg"]  # 网格与工具栏之间的呼吸位（顶部对齐，不再垂直居中）
 ICON_SIZE = px(48)      # 磁贴图标基准尺寸（px）
 ICONS_PER_TICK = 6  # 每帧最多提取几个系统图标（懒加载，防止首屏卡顿）
 TILE_LIFT = px(2)       # 鼠标悬停时磁贴抬起的像素数（不是放大——放大要重排子控件）
@@ -78,7 +79,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.2"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -294,13 +295,13 @@ class BasePage(tk.Frame):
         return row
 
     def _scroll_body(self, padx=SP["lg"], pady=(SP["none"], SP["md"]),
-                     center=False):
+                     top_gap=0):
         """建一个可滚动的内容区，返回容器（真正的内容往它的 .body 里塞）。
 
         长页面（设置 / 倒计时 / 分类 / 统计 / 监控）内容超过一屏时，
         以前是直接被切掉且滚不动——只有首页自己带了一套 Canvas 滚动。
         """
-        sc = ScrolledFrame(self, self.C, center=center, padx=padx, pady=pady)
+        sc = ScrolledFrame(self, self.C, top_gap=top_gap, padx=padx, pady=pady)
         sc.pack(fill="both", expand=True)
         return sc
 
@@ -471,14 +472,18 @@ class DesktopPage(BasePage):
         self.sel_host.pack(fill="x", padx=SP["lg"], after=self.winfo_children()[0])
         self._build_selbar()
         # 内容区：可滚动（和设置 / 统计等长页面共用一套滚动容器）
-        sc = ScrolledFrame(self, c, center=True, padx=SP["lg"], pady=(SP["none"], SP["md"]))
+        sc = ScrolledFrame(self, c, top_gap=GRID_TOP_GAP,
+                           padx=SP["lg"], pady=(SP["none"], SP["md"]))
         sc.pack(fill="both", expand=True)
         self.canvas = sc.canvas
         self.scrollbar = sc.scrollbar
         self.grid_frame = sc.body
         self._grid_win = sc._win
-        self.grid_frame.bind("<Configure>", self._on_grid_configure)
-        self.canvas.bind("<Configure>", self._on_canvas_resize)
+        # add="+"：这里只做自己的事（同步滚动条 / 重算列数），容器还要靠
+        # 同一个 <Configure> 同步窗口项宽度与位置。直接 bind 会顶掉容器的
+        # 处理器——以前首页自己算位置，所以看不出问题；一交给容器就再也不动了。
+        self.grid_frame.bind("<Configure>", self._on_grid_configure, add="+")
+        self.canvas.bind("<Configure>", self._on_canvas_resize, add="+")
         # 首帧先定尺寸再画：这时候画布宽度还是 1（ScrolledFrame 刚 pack，几何
         # 要等一轮 idle 才算得出来），按基准尺寸直接 refresh 会先画一遍大磁贴，
         # 等 Configure 到齐再缩回真实尺寸——换主题重建外壳时看到的就是中间那
@@ -691,16 +696,13 @@ class DesktopPage(BasePage):
             self._relayout_job = None
 
     def _on_grid_configure(self, event=None):
-        ch = self.canvas.winfo_height()
-        fh = self.grid_frame.winfo_reqheight()
-        if ch > 1 and 0 < fh < ch:
-            y = (ch - fh) // 2
-            self.canvas.coords(self._grid_win, 0, y)
-            self.canvas.configure(
-                scrollregion=(0, 0, self.grid_frame.winfo_width(), ch))
-        else:
-            self.canvas.coords(self._grid_win, 0, 0)
-            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        """网格重建后同步一次滚动条状态。
+
+        窗口项的位置与滚动区归 ScrolledFrame._place 管（顶部固定留白，
+        不再垂直居中：三个磁贴被顶到画面正中、上下各空 450px 时，第一眼
+        像「还在加载」。桌面图标本来就是从左上角开始铺的）。
+        这里只更新首页自己的 _scrollable 标记，滚轮路由要用。
+        """
         self._update_scrollbar()
 
     def _on_canvas_resize(self, event=None):

@@ -227,5 +227,20 @@ class ButtonRowPlanTest(unittest.TestCase):
         self.assertEqual(plan_button_rows([], 16, 800), [])
 
 
+class ScrollOwnershipTest(unittest.TestCase):
+    """首页与滚动容器共用同一个 <Configure> 事件。
+
+    Tk 的 widget.bind(seq, func) 不带 add 时会顶掉同一控件上的既有绑定：
+    首页一旦覆盖 <Configure>，ScrolledFrame 的布局同步（窗口项宽度、位置、
+    滚动区）就再也不会跑——页面位置从此由首页自己算，换个容器实现立刻失效。
+    """
+
+    def test_home_binds_additively(self):
+        src = read("gui/pages.py")
+        for handler in ("_on_grid_configure", "_on_canvas_resize"):
+            self.assertIn('bind("<Configure>", self.%s, add="+")' % handler, src,
+                          "%s 必须用 add=\"+\" 附加绑定" % handler)
+
+
 if __name__ == "__main__":
     unittest.main()

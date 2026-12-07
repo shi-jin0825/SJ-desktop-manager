@@ -975,15 +975,18 @@ class ScrolledFrame(tk.Frame):
     长页面在小窗口下内容直接溢出被切掉、还没法滚动。这里抽成公共容器：
     往 `.body` 里塞内容即可，窗口变小自动出滚动条。
 
-    center=True 时内容比可视区矮就垂直居中（首页磁贴网格用这个）。
+    top_gap 指定从顶部固定留一段空白（网格型页面用，见首页磁贴）——
+    比「内容少就垂直居中」稳：居中的话 3 个磁贴会被顶到画面正中，
+    上下各空四五百像素，第一眼像还没加载完。
     """
 
     SB_W = px(12)
 
-    def __init__(self, master, c: dict, center=False, padx=SP["none"], pady=SP["none"]):
+    def __init__(self, master, c: dict, top_gap=0,
+                 padx=SP["none"], pady=SP["none"]):
         super().__init__(master, bg=c.get("app_bg", "#ffffff"))
         self.C = dict(c or {})
-        self.center = center
+        self.top_gap = top_gap
         self._scrollable = False
 
         self.canvas = tk.Canvas(self, bg=c.get("app_bg", "#ffffff"),
@@ -1013,19 +1016,21 @@ class ScrolledFrame(tk.Frame):
         self._place()
 
     def _place(self):
-        """内容比可视区矮时（仅限 center 模式）垂直居中，否则顶到最上面。"""
+        """定位内容：从顶部留出 top_gap 后开始排，再同步滚动区。"""
         ch = self.canvas.winfo_height()
         fh = self.body.winfo_reqheight()
-        if self.center and ch > 1 and 0 < fh < ch:
-            self.canvas.coords(self._win, 0, (ch - fh) // 2)
+        top = self.top_gap
+        self.canvas.coords(self._win, 0, top)
+        # 滚动区必须从 0 起算：从 top 起算的话，滚到顶时那段留白会被吃掉，
+        # 内容看起来像「往上跳了一截」
+        height = top + fh
+        if ch > 1 and height < ch:
+            height = ch          # 内容不满一屏时也撑满，滚轮才不会在半空里滚
+        try:
             self.canvas.configure(
-                scrollregion=(0, 0, max(1, self.body.winfo_width()), ch))
-        else:
-            self.canvas.coords(self._win, 0, 0)
-            try:
-                self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-            except tk.TclError:
-                pass
+                scrollregion=(0, 0, max(1, self.body.winfo_width()), height))
+        except tk.TclError:
+            pass
         self._update()
 
     def _update(self):
