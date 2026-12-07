@@ -170,18 +170,105 @@ class App(tk.Tk):
         if not m:
             return False
         w, h, x, y = (int(v) for v in m.groups())
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+
+        # 夹限的边界必须是「窗口所在的那块显示器」，不能是主屏。
+        # winfo_screenwidth() 只描述主屏：副屏摆在主屏左侧时 x 为负，
+        # 旧的 max(0, x) 会把窗口强行拽回主屏；摆在右侧则被
+        # min(x, sw-120) 拽回。多屏用户每次启动窗口都自己跑回去。
+        areas = self._monitor_workareas()
+        if areas:
+            l, t, r, b = self._pick_workarea(areas, x, y, w, h)
+        else:
+            l = t = 0
+            r, b = self.winfo_screenwidth(), self.winfo_screenheight()
+        avail_w, avail_h = r - l, b - t
+
         # 下限必须引用 MIN_W/MIN_H：早先这里写死 900×560，于是
         # 「能把窗口缩多小」和「记住你上次缩到多大」两个特性互相打架——
         # 缩到 600×450 退出，下次启动又被弹回 900×560。
-        w, h = max(MIN_W, min(w, sw)), max(MIN_H, min(h, sh))
-        x, y = max(0, min(x, sw - 120)), max(0, min(y, sh - 120))
+        w, h = max(MIN_W, min(w, avail_w)), max(MIN_H, min(h, avail_h))
+        # 至少留 120px 在屏内，保证标题栏抓得住、能拖回来
+        x = max(l, min(x, l + avail_w - 120))
+        y = max(t, min(y, t + avail_h - 120))
         self.geometry(f"{w}x{h}+{x}+{y}")
         return True
 
-    def _save_geometry(self):
-        """退出前记下窗口大小位置（最小化时坐标是 -32000 那种，跳过不存）。"""
+    def _monitor_workareas(self):
+        """所有显示器的可用工作区 [(left, top, right, bottom), ...]。
+
+        取 rcWork 而不是 rcMonitor：任务栏占掉的那条不该算进可用区域。
+        拿不到（非 Windows / API 异常）时返回 []，调用方退回主屏尺寸。
+        """
+        class _RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", _RECT),
+                        ("rcWork", _RECT), ("dwFlags", ctypes.c_ulong)]
+
+        areas = []
+
+        def _cb(hmon, hdc, lprc, data):
+            try:
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(_MONITORINFO)
+                if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    r = mi.rcWork
+                    areas.append((r.left, r.top, r.right, r.bottom))
+            except Exception:
+                pass            # 单块屏取不到就跳过，别拖垮整个恢复流程
+            return 1
+
         try:
+            proto = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
+                                       ctypes.c_void_p,
+                                       ctypes.POINTER(_RECT), ctypes.c_void_p)
+            ctypes.windll.user32.EnumDisplayMonitors(None, None, proto(_cb), 0)
+        except (AttributeError, OSError):
+            return []
+
+        # 单位自检：进程若没声明 DPI 感知，Win32 返回的是被系统虚拟化过的
+        # 逻辑像素，而 Tk 的 geometry 用物理像素——两者混用会把窗口夹小一半
+        # （200% 缩放最明显）。用主屏宽度做参照，比例对不上就整体换算。
+        try:
+            sys_w = ctypes.windll.user32.GetSystemMetrics(0)
+            tk_w = self.winfo_screenwidth()
+            if sys_w > 0 and tk_w > 0 and abs(sys_w - tk_w) > 2:
+                k = tk_w / float(sys_w)
+                if 1.1 < k < 4.0:
+                    areas = [tuple(int(round(v * k)) for v in a) for a in areas]
+        except Exception:
+            pass
+        return areas
+
+    @staticmethod
+    def _pick_workarea(areas, x, y, w, h):
+        """挑窗口该留在哪块屏：交集面积最大的；完全在屏外就取中心最近的。"""
+        def overlap(a):
+            l, t, r, b = a
+            iw = min(x + w, r) - max(x, l)
+            ih = min(y + h, b) - max(y, t)
+            return iw * ih if iw > 0 and ih > 0 else 0
+
+        best = max(areas, key=overlap)
+        if overlap(best) > 0:
+            return best
+        # 上次那块屏拔掉了：放到中心点最近的那块，而不是硬拽回主屏左上角
+        cx, cy = x + w // 2, y + h // 2
+        return min(areas, key=lambda a: (cx - (a[0] + a[2]) // 2) ** 2 +
+                                        (cy - (a[1] + a[3]) // 2) ** 2)
+
+    def _save_geometry(self):
+        """退出前记下窗口大小位置（最小化时不存，否则下次启动位置是垃圾值）。
+
+        旧代码用 geom.startswith("-") 判断最小化——但 Tk 最小化时返回的是
+        "314x50+-32000+-32000" 这种，以数字开头，判断永远不成立；反过来坐标
+        真为负时（副屏在主屏左侧）又会被误跳过。用 wm state 才是准的。
+        """
+        try:
+            if self.state() == "iconic":      # 最小化：坐标是 -32000 占位值
+                return
             geom = self.geometry()
         except tk.TclError:
             return

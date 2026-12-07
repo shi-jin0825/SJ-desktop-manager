@@ -9,6 +9,9 @@ config.json.bak
 config.json.tmp
 config.json.corrupt-*
 
+# 运行日志（main.py 把 stdout/stderr 落在这里）
+logs/
+
 # PyInstaller 产物
 build/
 dist/
