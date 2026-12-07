@@ -141,10 +141,14 @@ class TileScaleTest(unittest.TestCase):
             self.assertTrue(4 <= cols <= 16)
 
     def test_preset_is_fixed(self):
-        """手动档位：尺寸定死，只按宽度加减列数。"""
-        self.assertEqual(self._plan(640, "small")[1], 84)
-        self.assertEqual(self._plan(1600, "small")[1], 84)
-        self.assertEqual(self._plan(640, "large")[1], 132)
+        """手动档位：尺寸定死，只按宽度加减列数。
+
+        期望值跟着 TILE_SIZE 基准走（v1.15.0 把基准从 96 提到 104）：
+        small = 104 × 0.88 ≈ 91，large = 104 × 1.38 ≈ 143。
+        """
+        self.assertEqual(self._plan(640, "small")[1], 91)
+        self.assertEqual(self._plan(1600, "small")[1], 91)
+        self.assertEqual(self._plan(640, "large")[1], 143)
         self.assertGreater(self._plan(1600, "small")[0],
                            self._plan(640, "small")[0])
 

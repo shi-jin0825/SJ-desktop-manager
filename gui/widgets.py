@@ -206,13 +206,14 @@ class ModernButton(tk.Canvas):
 
     def __init__(self, master, text="", command=None, c=None, primary=False,
                  icon=None, height=BTN_H_LG, padx=BTN_PAD, font=None,
-                 icon_size=px(18), bg=None):
+                 icon_size=px(18), bg=None, ghost=False):
         c = dict(c or {})
         self.c = c
         # 胶囊边缘抗锯齿要往「所在底色」上混：放在卡片里就得用 card_bg，
         # 一律按 app_bg 混的话，卡片上会看到一圈淡淡的错色描边。
         self.bg = bg or c.get("app_bg", "#eeeeee")
         self.primary = primary
+        self.ghost = ghost
         self.text = text
         self.command = command
         self.icon = icon if icon in ICONS else None
@@ -279,6 +280,17 @@ class ModernButton(tk.Canvas):
             top = c.get("accent_hover") if self._hover else c.get("accent")
             bot = c.get("accent_2_hover") if self._hover else c.get("accent_2")
             fg = c.get("accent_fg", "#ffffff")
+        elif self.ghost:
+            # 弱操作：静止态连填充和描边都不画，看起来就是一段纯文字；
+            # hover 才浮出一块淡底，告诉用户「这里能点」。若静止态也铺一层
+            # 与背景同色的胶囊，圆角边缘的抗锯齿混色会在画布上留下一圈
+            # 肉眼可见的方形色差——那比直接画个方块还显脏。
+            if self._hover:
+                top = bot = c.get("panel_hover", "#f1f4fb")
+                fg = c.get("text_1", "#1e2430")
+            else:
+                top = bot = self.bg
+                fg = c.get("text_3", "#5f697d")
         else:
             base = c.get("panel_active", "#e5e5ea") if self._hover \
                 else c.get("panel_bg", "#ffffff")
@@ -291,6 +303,8 @@ class ModernButton(tk.Canvas):
             top, bot = mix(top, "#000000", 0.12), mix(bot, "#000000", 0.12)
         if self.primary:
             border = mix(bot, "#000000", 0.10)
+        elif self.ghost:
+            border = c.get("border", "#d5dbe9") if self._hover else bot
         else:
             border = mix(base, c.get("accent", "#4b6bfb"),
                          0.55 if self._hover else 0.42)

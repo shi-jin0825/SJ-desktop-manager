@@ -20,7 +20,8 @@ from core.undo import UndoStack
 from gui import category_ops, elevation
 from gui.theme import (DEFAULT_THEME, THEMES, THEME_NAMES, get_theme, style_menu)
 from gui.fonts import font
-from gui.tokens import BAR_H, BTN_H_SM, FS, RADIUS, SP, px
+from gui.tokens import (BAR_H, BTN_H_SM, FS, ICON_SLOT, ICON_SLOT_R, RADIUS,
+                        SP, TILE_FONT, px)
 from gui.widgets import (open_target, make_photo, rounded_rect, short_name,
                          center_window, dialog_header, fit_text, hline,
                          stat_bar, shrink, ModernButton, hover_card,
@@ -28,8 +29,8 @@ from gui.widgets import (open_target, make_photo, rounded_rect, short_name,
 
 # ---- 磁贴尺寸（基准值；网格变宽时整体按倍率放大） ----
 # 全部过 px()：高 DPI 下 Tk 把字号放大了，磁贴 / 图标不同步的话文字装不下
-TILE_SIZE = px(96)      # 磁贴基准宽度（px）
-TILE_H = px(108)        # 磁贴基准高度（px）（磁贴统一尺寸，hover 放大不会推挤邻居）
+TILE_SIZE = px(104)     # 磁贴基准宽度（px）
+TILE_H = px(116)        # 磁贴基准高度（px）（磁贴统一尺寸，hover 放大不会推挤邻居）
 COLS = 8            # 默认每行数量（窗口宽度变化时会自适应）
 MIN_COLS = 4        # 每行最少数量
 MAX_COLS = 16       # 每行最多数量（窗口放大时自动增加）
@@ -77,7 +78,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.14.4"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.15.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -269,11 +270,24 @@ class BasePage(tk.Frame):
         sc.pack(fill="both", expand=True)
         return sc
 
-    def _toolbar(self, buttons, primary=None):
-        """页面顶部的一条胶囊渐变按钮（(文字, 命令) 或 (图标, 文字, 命令)）。
+    def _toolbar(self, buttons, primary=None, weak=None):
+        """页面顶部的一条胶囊按钮（(文字, 命令) 或 (图标, 文字, 命令)）。
 
-        primary 传文字时，那个按钮会用强调色渐变（视觉主操作）。
+        分三级，靠视觉重量而不是位置来区分：
+
+            primary  强调色渐变填充 —— 这一页真正要用户做的事
+            （默认） 表面色胶囊     —— 常见但不高频的操作
+            weak     无填充纯文字   —— 刷新这类随时可做、不该抢视线的动作
+
+        primary / weak 都接受单个字符串或字符串序列：一页有多个主操作时
+        （首页的「新建分类」与「桌面宠物」），两者都该拿满视觉权重。
         """
+        def _as_set(v):
+            if not v:
+                return set()
+            return {v} if isinstance(v, str) else set(v)
+
+        primaries, weaks = _as_set(primary), _as_set(weak)
         c = self.C
         host = tk.Frame(self, bg=c["app_bg"])
         host.pack(fill="x", padx=SP["lg"], pady=(SP["md"], SP["sm"]))
@@ -284,7 +298,8 @@ class BasePage(tk.Frame):
             else:
                 text, cmd = item
                 icon = None
-            items.append((icon, text, cmd, text == primary))
+            items.append((icon, text, cmd,
+                          text in primaries, text in weaks))
         self._button_row(host, items)
         return host
 
@@ -310,9 +325,11 @@ class BasePage(tk.Frame):
             state["n"] = n
             for child in grid.winfo_children():
                 child.destroy()
-            for i, (icon, text, cmd, primary) in enumerate(items):
+            for i, spec in enumerate(items):
+                icon, text, cmd, primary = spec[:4]
+                ghost = spec[4] if len(spec) > 4 else False
                 ModernButton(grid, text=text, command=cmd, c=self.C,
-                             icon=icon, primary=primary).grid(
+                             icon=icon, primary=primary, ghost=ghost).grid(
                     row=i // n, column=i % n, padx=(SP["none"], SP["md"]), pady=(SP["none"], SP["sm"]),
                     sticky="w")
 
@@ -344,7 +361,8 @@ class DesktopPage(BasePage):
         self.preview_gap = PREVIEW_GAP
         self.preview_pad = PREVIEW_PAD
         self.preview_r = 12
-        self.tile_font = 9
+        self.tile_font = TILE_FONT
+        self.icon_slot = ICON_SLOT
         # 名字行高：磁贴内容要按它垂直居中（_apply_metrics 会换成真实行高，
         # 这里只是首帧、宽度还没量出来时的兜底）
         self.tile_line = px(12)
@@ -377,13 +395,15 @@ class DesktopPage(BasePage):
     def _build(self):
         c = self.C
         self._toolbar([
-            ("refresh", "刷新 (F5)", self.refresh),
+            # 顺序即层级：两个主操作在前，常用但不高频的居中，刷新退到最后
+            # 且去掉填充——它随时可做（F5 也行），不该和「新建分类」抢视线
             ("folder", "新建分类", self._add_category),
-            ("grid", "管理分类", self._manage_categories),
-            ("monitor", "打开桌面", self._open_desktop),
             ("pet", "桌面宠物" if not self.app.pet_active() else "收起宠物",
              self._pet_cmd),
-        ], primary="新建分类")
+            ("grid", "管理分类", self._manage_categories),
+            ("monitor", "打开桌面", self._open_desktop),
+            ("refresh", "刷新 (F5)", self.refresh),
+        ], primary=("新建分类", "桌面宠物", "收起宠物"), weak="刷新 (F5)")
         # 批量操作条：有选中时才显形（占位框常驻，保证 pack 顺序稳定）
         self.sel_host = tk.Frame(self, bg=c["app_bg"])
         self.sel_host.pack(fill="x", padx=SP["lg"], after=self.winfo_children()[0])
@@ -634,7 +654,12 @@ class DesktopPage(BasePage):
         # 要是跟着 s 一起变大，就会出现「里面的角比外面的角还圆」——嵌套
         # 圆角要么同心（r - 内缩）、要么同值，绝不能内大外小
         self.preview_r = RADIUS["md"]
-        self.tile_font = max(8, min(14, int(round(9 * s))))
+        # 磁贴名称：基准 10pt（原 9pt 在 1080p 上已经接近下限），上限放到 15
+        # 让大屏上放大后的磁贴不至于还是小字
+        self.tile_font = max(9, min(15, int(round(TILE_FONT * s))))
+        # 图标槽等比跟着磁贴走。对齐到偶数：奇数边长居中后会差半像素，
+        # PNG 缩放出来的图标边缘会发糊
+        self.icon_slot = max(40, int(round(ICON_SLOT * s / 2.0)) * 2)
         # 磁贴里「图标 + 名字」整体垂直居中要算实际行高：字号是点数、随 DPI
         # 放大，估一个 1.35 倍会在高分屏上把文字顶出磁贴底边
         self.tile_line = tkfont.Font(
@@ -915,6 +940,24 @@ class DesktopPage(BasePage):
             fnt = tkfont.Font(font=font(self.tile_font))
         return fit_text(name, fnt, max(px(20), self.tile_w - px(16)))
 
+    def _draw_icon_slot(self, tile, x, y, size, c):
+        """磁贴图标后面那块圆角底板（缘由见 tokens.ICON_SLOT）。
+
+        用 plate_photo 而不是 create_polygon：Canvas 多边形没有抗锯齿，放大
+        后圆角是一节一节的阶梯，和外框那张精修圆角摆在一起一眼能看出差别。
+        同尺寸同色共用一张缓存图，一屏几十个磁贴也只渲染一次。
+        """
+        m = px(2)
+        img = elevation.plate_photo(
+            tile, size, size, ICON_SLOT_R, 1, "#000000", 0,
+            c["subtle"], c["subtle"], 0, 0, m)
+        if img is not None:
+            tile.create_image(x - m, y - m, image=img, anchor="nw")
+        else:
+            rounded_rect(tile, x, y, x + size, y + size,
+                         r=ICON_SLOT_R, fill=c["subtle"],
+                         outline=c["subtle"])
+
     def _make_item_tile(self, row, col, item):
         c = self.C
         slot = self._slot(row, col)
@@ -941,11 +984,13 @@ class DesktopPage(BasePage):
         p = TILE_PADX
         cx = p + self.tile_w // 2
         gap = SP["xs"]
-        # 图标 + 名字整体垂直居中：用实际行高算，估一个倍数在高分屏上会把
-        # 文字顶出磁贴底边
-        top = p + max(0, (self.tile_h - self.icon_size - gap
+        # 垂直居中按「图标槽 + 名字行」算，不是按图标本体：槽比图标高，
+        # 沿用 icon_size 会让整块内容悄悄偏下、底部挤
+        slot_px = self.icon_slot
+        top = p + max(0, (self.tile_h - slot_px - gap
                           - self.tile_line) // 2)
-        icon_cy = top + self.icon_size // 2
+        icon_cy = top + slot_px // 2
+        self._draw_icon_slot(tile, cx - slot_px // 2, top, slot_px, c)
         tile._icon_id = tile.create_image(cx, icon_cy, image=blank)
         # emoji 只是图标没到位时的占位，画在**图标的位置**上：真实图标补上来
         # 时只切一个 item 的可见性，文字不会跟着跳一行
