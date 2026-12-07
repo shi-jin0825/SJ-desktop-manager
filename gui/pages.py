@@ -759,10 +759,23 @@ class DesktopPage(BasePage):
             font=font(self.tile_font)).metrics("linespace")
 
     def _configure_columns(self, cols: int):
+        """列宽固定成「槽位宽」，多出来的宽度交给两侧占位列吸收。
+
+        以前每列 weight=1 均分容器：1052 宽的画布排 4 列，每列 263，而槽位
+        只有 195，于是磁贴之间空出 226px（实测 0.84 个磁贴宽）——三个磁贴
+        散成三张孤立卡片。改成固定列宽 + 两侧弹性占位：间距恒等于
+        TILE_PADX×2，整块居中，磁贴才成组。
+
+        列索引 +1 是给左侧占位列让位，见 _slot()。
+        """
         top = max(cols, self._cols_cfg, COLS)
-        for i in range(top):
+        slot_w = self.tile_w + TILE_PADX * 2
+        self.grid_frame.grid_columnconfigure(0, weight=1, minsize=0)
+        for i in range(1, top + 1):
+            # 这一轮用不到的旧列必须清成 0，否则窗口变窄后右边留一排空列
             self.grid_frame.grid_columnconfigure(
-                i, weight=1 if i < cols else 0, minsize=0)
+                i, weight=0, minsize=slot_w if i <= cols else 0)
+        self.grid_frame.grid_columnconfigure(top + 1, weight=1, minsize=0)
         self._cols_cfg = cols
 
     @staticmethod
@@ -838,8 +851,11 @@ class DesktopPage(BasePage):
             self._apply_metrics(tile_w)
 
         total = len(categories) + sum(1 for i in items if not i.category)
+        # 排不满一行时按实际个数排：列数就是磁贴数，整块由两侧占位列居中，
+        # 不会出现「4 列只放 3 个、右边空一列」的偏左
         cols = self.cols
-        self._configure_columns(cols)
+        layout_cols = max(1, min(cols, total)) if total else cols
+        self._configure_columns(layout_cols)
 
         if total == 0 and query:
             box = tk.Frame(self.grid_frame, bg=self.C["app_bg"])
@@ -856,12 +872,12 @@ class DesktopPage(BasePage):
         idx = 0
         for cat in categories:
             count = counts.get(cat, 0)
-            row, col = self._cell(idx, cols, total)
+            row, col = self._cell(idx, layout_cols, total)
             self._make_folder_tile(row, col, cat, count)
             idx += 1
         for item in items:
             if not item.category:
-                row, col = self._cell(idx, cols, total)
+                row, col = self._cell(idx, layout_cols, total)
                 self._make_item_tile(row, col, item)
                 idx += 1
         self._on_grid_configure()
@@ -907,7 +923,7 @@ class DesktopPage(BasePage):
                         width=self.tile_w + TILE_PADX * 2,
                         height=self.tile_h + TILE_PADY * 2, bg=self.C["app_bg"])
         slot.grid_propagate(False)
-        slot.grid(row=row, column=col)
+        slot.grid(row=row, column=col + 1)      # +1：第 0 列是弹性占位
         return slot
 
     def _shadow(self, slot):

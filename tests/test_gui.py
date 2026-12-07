@@ -281,6 +281,47 @@ class ChoiceControlTest(unittest.TestCase):
 
 
 @require_tk
+class TileGapTest(unittest.TestCase):
+    """磁贴列宽必须固定，否则 grid 均分容器会把间距撑到接近一个磁贴宽。"""
+
+    def test_tile_columns_are_fixed_and_spacers_flex(self):
+        from gui.pages import DesktopPage, TILE_PADX
+
+        root = tk.Tk()
+        root.withdraw()
+        frame = tk.Frame(root)
+        stub = type("Stub", (), {"grid_frame": frame, "tile_w": 100,
+                                 "_cols_cfg": 0,
+                                 "_configure_columns": DesktopPage._configure_columns})()
+        stub._configure_columns(3)
+        # 两侧占位列吃剩余宽度，磁贴列宽度固定成槽位宽
+        from gui.pages import COLS
+        self.assertEqual(frame.grid_columnconfigure(0)["weight"], 1)
+        self.assertEqual(frame.grid_columnconfigure(COLS + 1)["weight"], 1)
+        for i in (1, 2, 3):
+            cfg = frame.grid_columnconfigure(i)
+            self.assertEqual(cfg["weight"], 0, "磁贴列不能有 weight")
+            self.assertEqual(cfg["minsize"], 100 + TILE_PADX * 2)
+        # 这一轮用不到的列（4..COLS）宽度归零，不占地方
+        self.assertEqual(frame.grid_columnconfigure(5)["minsize"], 0)
+        root.destroy()
+
+    def test_shrinking_clears_old_columns(self):
+        """窗口变窄后，上一轮多出来的列必须归零，不能在右边留一排空列。"""
+        from gui.pages import DesktopPage
+        root = tk.Tk()
+        root.withdraw()
+        frame = tk.Frame(root)
+        stub = type("Stub", (), {"grid_frame": frame, "tile_w": 100,
+                                 "_cols_cfg": 0,
+                                 "_configure_columns": DesktopPage._configure_columns})()
+        stub._configure_columns(6)
+        stub._configure_columns(2)
+        self.assertEqual(frame.grid_columnconfigure(4)["minsize"], 0)
+        root.destroy()
+
+
+@require_tk
 class SlimScrollbarTest(unittest.TestCase):
     """自绘滚动条：不再靠 tk.Scrollbar（Windows 下忽略 -bg，深色主题里是白条）。"""
 
