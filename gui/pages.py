@@ -78,7 +78,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -489,6 +489,23 @@ class DesktopPage(BasePage):
         """切回首页只重排已有数据，不重新扫描桌面（F5 / 刷新按钮才重扫）。"""
         self.refresh(rescan=not self.items)
 
+    def on_hide(self):
+        """切走时把还排着的活停掉。
+
+        延迟重排（150ms）和补图标（after 30ms）在页面切走后仍会到点执行：
+        白跑一整轮整表重建，重排里还会写回顶栏副标题，把新页面的文案盖成
+        首页的。停掉之后切回来 on_show 会重新排一次，不会漏画。
+        """
+        for attr in ("_relayout_job", "_icon_job"):
+            job = getattr(self, attr, None)
+            if job is None:
+                continue
+            try:
+                self.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+            setattr(self, attr, None)
+
     def _pet_cmd(self):
         self.app._toggle_pet()
 
@@ -866,7 +883,8 @@ class DesktopPage(BasePage):
                      bg=self.C["app_bg"], fg=self.C["sidebar_muted"],
                      font=font(FS["sm"])).pack(pady=(SP["sm"], SP["none"]))
             self._on_grid_configure()
-            self.app.update_topbar(f"搜索「{self.app.query}」· 0 个结果")
+            self.app.update_topbar(f"搜索「{self.app.query}」· 0 个结果",
+                                   source=self)
             return
 
         idx = 0
@@ -886,12 +904,12 @@ class DesktopPage(BasePage):
             self._icon_job = self.after(30, self._pump_icons)
         if query:
             self.app.update_topbar(f"搜索「{self.app.query}」· {total} 个结果"
-                                   f"（共 {len(self.items)} 项）")
+                                   f"（共 {len(self.items)} 项）", source=self)
         else:
             unresolved = getattr(self.cfg, "unresolved_count", 0)
             suffix = (f" · ⚠ {unresolved} 项待重新关联" if unresolved else "")
             self.app.update_topbar(self.subtitle + f" · 共 {len(self.items)} 项"
-                                   + suffix)
+                                   + suffix, source=self)
             # 回写侧栏「已归类 N 项」，与首页磁贴、分类弹窗保持一致
             refresh_sidebar = getattr(self.app, "refresh_sidebar_count", None)
             if refresh_sidebar is not None:
@@ -1333,13 +1351,13 @@ class CategoriesPage(BasePage):
                                      "创建第一个",
                      bg=c["app_bg"], fg=c["text_muted"],
                      font=font(FS["sm"])).pack(pady=SP["xxl"])
-            self.app.update_topbar("暂无分类")
+            self.app.update_topbar("暂无分类", source=self)
             return
 
         for cat in self.cfg.categories:
             self._card(cat)
         self.app.update_topbar(f"{len(self.cfg.categories)} 个分类 · "
-                               f"{len(self.items)} 个桌面项目")
+                               f"{len(self.items)} 个桌面项目", source=self)
 
     def _card(self, category):
         c = self.C
@@ -1494,7 +1512,7 @@ class StatsPage(BasePage):
             done_plans = sum(1 for p in plans if p.get("done"))
             self._row("计划完成", done_plans, len(plans))
 
-        self.app.update_topbar(f"已归类 {done}/{total} 项")
+        self.app.update_topbar(f"已归类 {done}/{total} 项", source=self)
 
     def _section(self, text):
         c = self.C
@@ -2299,7 +2317,10 @@ class CountdownPage(BasePage):
             parts.append(f"{todo} 个待办 / 共 {len(plans)} 个计划")
         if items:
             parts.append(f"{len(items)} 个倒数日")
-        self.app.update_topbar(" · ".join(parts) if parts else "时间管理")
+        # 空数据时别再退回标题本身：顶栏会变成「时间管理 / 时间管理」，
+        # 同一个词并排出现两次，看着像标题没加载出来
+        self.app.update_topbar(" · ".join(parts) if parts else "还没有计划或倒数日",
+                               source=self)
 
     # ---- 日程计划 ----
     def _section_title(self, text):
@@ -2856,7 +2877,8 @@ class SettingsPage(BasePage):
                  font=font(FS["xs"]), justify="left",
                  anchor="w").pack(anchor="w")
 
-        self.app.update_topbar(f"当前主题：{THEME_NAMES[self.app.theme_name]}")
+        self.app.update_topbar(f"当前主题：{THEME_NAMES[self.app.theme_name]}",
+                               source=self)
 
     # ---- 数据管理：导出 / 导入 / 清理 ----
     def _export_config(self):

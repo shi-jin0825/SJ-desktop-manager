@@ -873,11 +873,27 @@ class App(tk.Tk):
         elif hasattr(page, "refresh"):
             page.refresh()
 
-    def update_topbar(self, text: str):
-        """页面把自己的状态写回顶部标题条（如项目数量）。"""
-        if getattr(self, "page_sub", None) is not None:
-            self.page_sub.config(text=text)
-            self._update_topbar_density()
+    def update_topbar(self, text: str, source=None):
+        """页面把自己的状态写回顶部标题条（如项目数量）。
+
+        页面实例是缓存的：切走只是 pack_forget，它的延迟任务（首页那 150ms
+        重排、补图标的 after）照样到点执行。那时它已经不是当前页，写进来就
+        会把新页面的副标题盖成旧文案——切到「时间管理」显示「共 24 项」。
+
+        所以带上 source（发起写入的页面），只接受当前页的写入；source=None
+        留给 App 自己用。返回是否真的写进去，方便调用方判断。
+        """
+        sub = getattr(self, "page_sub", None)
+        if sub is None:
+            return False
+        if source is not None and source is not getattr(self, "current_page", None):
+            return False
+        try:
+            sub.config(text=text)
+        except tk.TclError:        # 换主题时整套外壳在重建，控件已经没了
+            return False
+        self._update_topbar_density()
+        return True
 
     def refresh_current_page(self):
         page = getattr(self, "current_page", None)

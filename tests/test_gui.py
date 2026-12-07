@@ -532,5 +532,78 @@ class PetDragClampTest(unittest.TestCase):
                              "拖到 (%d,%d) 应钳到 (%d,%d)" % (fx, fy, ex, ey))
 
 
+@require_tk
+class TopbarOwnerTest(unittest.TestCase):
+    """顶栏副标题只认当前页的写入。
+
+    回归：页面实例是缓存的，切走只是 pack_forget，它的延迟重排（150ms）和
+    补图标的 after 照样到点执行。refresh 里的 update_topbar 于是把新页面
+    的副标题盖成旧文案——切到「时间管理」后时不时显示首页的「共 24 项」。
+    """
+
+    class _Sub(object):
+        def __init__(self):
+            self.texts = []
+
+        def config(self, **kw):
+            self.texts.append(kw.get("text"))
+
+    def _stub(self, current):
+        sub = self._Sub()
+        stub = type("S", (), {
+            "page_sub": sub,
+            "current_page": current,
+            "_update_topbar_density": lambda self: None,
+        })()
+        return stub, sub
+
+    def test_stale_page_write_is_dropped(self):
+        from gui.app import App
+        home, other = object(), object()
+        stub, sub = self._stub(other)
+        ok = App.update_topbar(stub, "桌面首页 · 共 24 项", source=home)
+        self.assertFalse(ok)
+        self.assertEqual(sub.texts, [], "非当前页不得改写副标题")
+
+    def test_current_page_write_passes(self):
+        from gui.app import App
+        page = object()
+        stub, sub = self._stub(page)
+        self.assertTrue(App.update_topbar(stub, "3 个待办 / 共 5 个计划", source=page))
+        self.assertEqual(sub.texts, ["3 个待办 / 共 5 个计划"])
+
+    def test_ownerless_write_still_works(self):
+        """App 自己写入不传 source，不受这条限制。"""
+        from gui.app import App
+        stub, sub = self._stub(object())
+        self.assertTrue(App.update_topbar(stub, "正在读取桌面…"))
+        self.assertEqual(sub.texts, ["正在读取桌面…"])
+
+    def test_hide_cancels_pending_jobs(self):
+        """切走时延迟重排 / 补图标要停掉，别再跑到新页面上。"""
+        from gui.pages import DesktopPage
+        cancelled = []
+        stub = type("S", (), {
+            "_relayout_job": "job-a",
+            "_icon_job": "job-b",
+            "after_cancel": lambda self, job: cancelled.append(job),
+        })()
+        DesktopPage.on_hide(stub)
+        self.assertEqual(cancelled, ["job-a", "job-b"])
+        self.assertIsNone(stub._relayout_job)
+        self.assertIsNone(stub._icon_job)
+
+    def test_hide_skips_empty_slots(self):
+        from gui.pages import DesktopPage
+        cancelled = []
+        stub = type("S", (), {
+            "_relayout_job": None,
+            "_icon_job": None,
+            "after_cancel": lambda self, job: cancelled.append(job),
+        })()
+        DesktopPage.on_hide(stub)
+        self.assertEqual(cancelled, [])
+
+
 if __name__ == "__main__":
     unittest.main()
