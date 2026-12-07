@@ -25,7 +25,7 @@ from gui.tokens import (BAR_H, BTN_H_SM, FS, ICON_SLOT, ICON_SLOT_R, RADIUS,
 from gui.widgets import (open_target, make_photo, rounded_rect, short_name,
                          center_window, dialog_header, fit_text, hline,
                          stat_bar, shrink, ModernButton, hover_card,
-                         RoundedCheck, RoundedEntry, ScrolledFrame)
+                         RoundedCheck, RoundedRadio, RoundedEntry, ScrolledFrame)
 
 # ---- 磁贴尺寸（基准值；网格变宽时整体按倍率放大） ----
 # 全部过 px()：高 DPI 下 Tk 把字号放大了，磁贴 / 图标不同步的话文字装不下
@@ -2657,14 +2657,9 @@ class SettingsPage(BasePage):
         self._section("外观主题")
         self.var = tk.StringVar(value=self.app.theme_name)
         for key in ("light", "dark"):
-            tk.Radiobutton(self.body, text=THEME_NAMES[key], value=key,
-                           variable=self.var, font=font(FS["sm"]),
-                           bg=c["app_bg"], fg=c["text"],
-                           selectcolor=c["panel_bg"],
-                           activebackground=c["app_bg"],
-                           activeforeground=c["text"],
-                           highlightthickness=0, bd=0,
-                           command=self._pick_theme).pack(anchor="w", pady=SP["xs"])
+            RoundedRadio(self.body, c, text=THEME_NAMES[key], value=key,
+                         variable=self.var, command=self._pick_theme,
+                         bg=c["app_bg"]).pack(anchor="w", pady=SP["xs"])
         chips = tk.Frame(self.body, bg=c["app_bg"])
         chips.pack(anchor="w", pady=SP["sm"])
         # 色板按新令牌取：旧写法里「磁贴」和「卡片」指向同一个白，四块有两块重样；
@@ -2688,15 +2683,11 @@ class SettingsPage(BasePage):
             value=str(self.cfg.get_setting("tile_size", "auto") or "auto"))
         for val, text in (("auto", "随窗口自适应"), ("small", "小"),
                           ("normal", "标准"), ("large", "大")):
-            tk.Radiobutton(tile_row, text=text, value=val,
-                           variable=self._tile_var, font=font(FS["sm"]),
-                           bg=c["app_bg"], fg=c["text"],
-                           selectcolor=c["panel_bg"],
-                           activebackground=c["app_bg"],
-                           activeforeground=c["text"],
-                           highlightthickness=0, bd=0,
-                           command=self._pick_tile_size).pack(
-                side="left", padx=(SP["none"], SP["md"]))
+            RoundedRadio(tile_row, c, text=text, value=val,
+                         variable=self._tile_var,
+                         command=self._pick_tile_size,
+                         bg=c["app_bg"]).pack(
+                side="left", padx=(SP["none"], SP["lg"]))
         tk.Label(self.body, text="自适应：窗口拉大时磁贴跟着变大（图标、"
                                  "文件夹预览、文字一同比放大）；"
                                  "也可以固定成小 / 标准 / 大。",

@@ -15,7 +15,7 @@ from tkinter import messagebox
 
 from gui.navicons import ICONS, IconLabel, draw_icon
 from gui import fonts
-from gui.tokens import BAR_H, BTN_H_LG, BTN_H_SM, BTN_PAD, CHECKBOX, FS, SP, px
+from gui.tokens import BAR_H, BTN_H_LG, BTN_H_SM, BTN_PAD, CHECKBOX, FS, RADIO, SP, px
 
 
 # ---- 颜色小工具（渐变按钮用）----
@@ -656,16 +656,23 @@ class RoundedCheck(tk.Frame):
 
         s = CHECKBOX
         self._cv = tk.Canvas(self, width=s, height=s, bg=self.bg,
-                             highlightthickness=0, cursor="hand2")
+                             highlightthickness=0, cursor="hand2",
+                             takefocus=1)
         self._cv.pack(side="left", padx=(SP["none"], SP["sm"]))
         if text:
             tk.Label(self, text=text, bg=self.bg, fg=c.get("text", "#222222"),
                      font=fonts.font(font_size or FS["sm"]),
                      cursor="hand2").pack(side="left")
+        self._focus = False
         self._draw()
         # 整行可点：Frame 自己 + Canvas + Label 都要绑（Tk 事件不冒泡）
         for w in (self, self._cv, *self.winfo_children()):
             w.bind("<Button-1>", self._toggle)
+        # 键盘可达：Tab 能停在这里，空格切换
+        self._cv.bind("<space>", self._toggle)
+        self._cv.bind("<Return>", self._toggle)
+        self._cv.bind("<FocusIn>", lambda e: self._set_focus(True))
+        self._cv.bind("<FocusOut>", lambda e: self._set_focus(False))
 
     def _draw(self):
         c, s = self.c, CHECKBOX
@@ -681,10 +688,95 @@ class RoundedCheck(tk.Frame):
         else:
             rounded_rect(self._cv, 1, 1, s - 1, s - 1, r,
                          fill=c["panel_bg"], outline=c["divider"], width=1)
+        if self._focus:
+            # 键盘用户得看得见自己在哪：1px 虚线环，不改变控件尺寸
+            self._cv.create_rectangle(0, 0, s - 1, s - 1,
+                                      outline=c["accent"], width=1,
+                                      dash=(2, 2))
+
+    def _set_focus(self, on):
+        if on != self._focus:
+            self._focus = on
+            self._draw()
 
     def _toggle(self, _=None):
         self.var.set(not self.var.get())
         self._draw()
+        if self.command is not None:
+            self.command()
+
+
+class RoundedRadio(tk.Frame):
+    """自绘单选：和 RoundedCheck 同一套度量与交互，只是形状换成圆环 + 内点。
+
+    原生 tk.Radiobutton 的指示器不跟 DPI 放大：200% 缩放下实测直径约 14px，
+    而同一页的勾选框是 40px——同样是「选一个」，一个像正文标点、一个像块色卡。
+    """
+
+    def __init__(self, master, c, text="", value=None, variable=None,
+                 command=None, bg=None, font_size=None):
+        c = dict(c or {})
+        self.c = c
+        self.bg = bg or c.get("app_bg", "#eeeeee")
+        self._value = value
+        self.var = variable if variable is not None else tk.StringVar(master)
+        self.command = command
+        self._focus = False
+        super().__init__(master, bg=self.bg, cursor="hand2")
+
+        s = RADIO
+        self._cv = tk.Canvas(self, width=s, height=s, bg=self.bg,
+                             highlightthickness=0, cursor="hand2",
+                             takefocus=1)
+        self._cv.pack(side="left", padx=(SP["none"], SP["sm"]))
+        if text:
+            self._label = tk.Label(self, text=text, bg=self.bg,
+                                   fg=c.get("text", "#222222"),
+                                   font=fonts.font(font_size or FS["sm"]),
+                                   cursor="hand2")
+            self._label.pack(side="left")
+        self._draw()
+        for w in (self, self._cv, *self.winfo_children()):
+            w.bind("<Button-1>", self._select)
+        self._cv.bind("<space>", self._select)
+        self._cv.bind("<Return>", self._select)
+        self._cv.bind("<FocusIn>", lambda e: self._set_focus(True))
+        self._cv.bind("<FocusOut>", lambda e: self._set_focus(False))
+        # 外部代码也可能直接改变量（比如恢复默认值），跟着重画
+        try:
+            self.var.trace_add("write", lambda *a: self._draw())
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _draw(self):
+        c, s = self.c, RADIO
+        self._cv.delete("all")
+        on = self._value is None or self.var.get() == self._value
+        pad = 1
+        if on:
+            self._cv.create_oval(pad, pad, s - pad, s - pad,
+                                 outline=c["accent"], width=max(2, px(2)),
+                                 fill=c["panel_bg"])
+            r = s * 0.22
+            self._cv.create_oval(s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r,
+                                 fill=c["accent"], outline="")
+        else:
+            self._cv.create_oval(pad, pad, s - pad, s - pad,
+                                 outline=c["divider"], width=1,
+                                 fill=c["panel_bg"])
+        if self._focus:
+            self._cv.create_oval(0, 0, s - 1, s - 1, outline=c["accent"],
+                                 width=1, dash=(2, 2))
+
+    def _set_focus(self, on):
+        if on != self._focus:
+            self._focus = on
+            self._draw()
+
+    def _select(self, _=None):
+        if self._value is not None and self.var.get() != self._value:
+            self.var.set(self._value)
+            self._draw()
         if self.command is not None:
             self.command()
 

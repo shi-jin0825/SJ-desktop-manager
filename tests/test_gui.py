@@ -233,6 +233,54 @@ class FirstPaintTest(unittest.TestCase):
 
 
 @require_tk
+class ChoiceControlTest(unittest.TestCase):
+    """勾选框 / 单选：同一套度量，尺寸不能压过正文，键盘也要能用。"""
+
+    def setUp(self):
+        self.root = tk.Tk()
+        self.root.withdraw()
+        from gui.theme import get_theme
+        self.c = get_theme("light")
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def test_box_not_bigger_than_text(self):
+        """CHECKBOX 曾经是 26（正文汉字的 1.8 倍），压在设置页里像块色卡。"""
+        from gui.tokens import CHECKBOX
+        self.assertLessEqual(CHECKBOX, 22)
+
+    def test_checkbox_toggles_and_is_focusable(self):
+        from gui.widgets import RoundedCheck
+        var = tk.BooleanVar(master=self.root, value=False)
+        calls = []
+        cb = RoundedCheck(self.root, self.c, text="x", variable=var,
+                          command=lambda: calls.append(1))
+        self.assertEqual(int(cb._cv.cget("takefocus")), 1)
+        self.assertTrue(cb._cv.bind("<space>"), "空格键要能切换")
+        cb._toggle()
+        self.assertEqual(var.get(), True)
+        self.assertEqual(calls, [1])
+        cb._toggle()
+        self.assertEqual(var.get(), False)
+
+    def test_radio_sets_value_and_draws_dot(self):
+        from gui.widgets import RoundedRadio
+        var = tk.StringVar(master=self.root, value="a")
+        hits = []
+        ra = RoundedRadio(self.root, self.c, text="A", value="a", variable=var)
+        rb = RoundedRadio(self.root, self.c, text="B", value="b",
+                          variable=var, command=lambda: hits.append(var.get()))
+        self.assertEqual(int(rb._cv.cget("takefocus")), 1)
+        self.assertTrue(rb._cv.bind("<space>"), "空格键要能选中")
+        self.assertGreaterEqual(len(ra._cv.find_all()), 2)   # 环 + 内点
+        rb._select()
+        self.assertEqual(var.get(), "b")
+        self.assertEqual(hits, ["b"])
+        self.assertEqual(len(ra._cv.find_all()), 1)          # 变成空心环
+
+
+@require_tk
 class SlimScrollbarTest(unittest.TestCase):
     """自绘滚动条：不再靠 tk.Scrollbar（Windows 下忽略 -bg，深色主题里是白条）。"""
 
