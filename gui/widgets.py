@@ -771,6 +771,111 @@ def dialog_header(parent, c: dict, title: str, subtitle=None):
     return box
 
 
+class SlimScrollbar(tk.Canvas):
+    """自绘细滚动条：主题色、悬停变亮、不可滚动时整条不画。
+
+    不用 tk.Scrollbar 的两个原因：Windows 上它按系统主题绘制，-bg /
+    -troughcolor 会被忽略，深色界面里就是一条 #f0f0f0 的白带（实测每页右侧
+    一条 13px 竖线，内容不需要滚动时也在）；另外它的 width 吃的是物理像素，
+    没走 px()，高 DPI 下比同屏其它控件细一半，鼠标很难拖住。
+
+    这里只画一根圆角拇指：不可滚动时什么都不画（但保留占位宽度，避免滚动条
+    出现/消失时内容宽度跳一下，那会触发一整轮重排）。
+    """
+
+    def __init__(self, master, c: dict, command):
+        self.C = dict(c or {})
+        self.command = command
+        self._first, self._last = 0.0, 1.0
+        self._enabled = False
+        self._hover = False
+        self._drag = None            # 拖动时记下「按在拇指的哪个相对位置」
+        super().__init__(master, width=px(12), highlightthickness=0, bd=0,
+                         bg=self.C.get("app_bg", "#ffffff"))
+        self.bind("<Configure>", lambda e: self._redraw())
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._motion)
+        self.bind("<ButtonRelease-1>", lambda e: setattr(self, "_drag", None))
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+
+    # ---- 对外接口（与 tk.Scrollbar 同名的 set，直接喂给 yscrollcommand）----
+    def set(self, first, last):
+        self._first, self._last = float(first), float(last)
+        self._redraw()
+
+    def set_enabled(self, on: bool):
+        """内容是否需要滚动。不需要时整条不画（宽度仍占着）。"""
+        on = bool(on)
+        if on != self._enabled:
+            self._enabled = on
+            self._redraw()
+
+    def set_theme(self, c: dict):
+        self.C = dict(c or {})
+        self.configure(bg=self.C.get("app_bg", "#ffffff"))
+        self._redraw()
+
+    def _set_hover(self, on):
+        if on != self._hover:
+            self._hover = on
+            self._redraw()
+
+    def set_hover(self, on: bool):
+        """外部（页面层）也可以主动点亮/熄灭拇指。"""
+        self._set_hover(bool(on))
+
+    # ---- 绘制 ----
+    def _thumb(self):
+        h = self.winfo_height()
+        if h <= 1:
+            return None
+        span = max(0.0, min(1.0, self._last - self._first))
+        top = self._first * h
+        bh = max(px(24), span * h)
+        if top + bh > h:
+            top = max(0, h - bh)
+        return top, bh
+
+    def _redraw(self):
+        self.delete("all")
+        if not self._enabled:
+            return
+        h = self.winfo_height()
+        box = self._thumb()
+        if box is None:
+            return
+        top, bh = box
+        tw = px(6)
+        x0 = (self.winfo_width() - tw) // 2
+        color = self.C.get("scroll_thumb_active" if self._hover else "scroll_thumb",
+                           "#888888")
+        rounded_rect(self, x0, top + px(2), x0 + tw, top + bh - px(2),
+                     tw // 2, fill=color, outline="")
+
+    # ---- 交互 ----
+    def _press(self, event):
+        box = self._thumb()
+        if not self._enabled or box is None:
+            return
+        top, bh = box
+        h = max(1, self.winfo_height())
+        if top <= event.y <= top + bh:          # 按在拇指上：开始拖
+            self._drag = (event.y - top) / float(bh)
+            return
+        # 按在拇指外：翻页（和原生滚动条一致）
+        pages = -1 if event.y < top else 1
+        self.command("scroll", pages, "pages")
+
+    def _motion(self, event):
+        if self._drag is None:
+            return
+        h = max(1, self.winfo_height())
+        first = event.y / float(h) - self._drag
+        first = max(0.0, min(1.0 - max(0.0, self._last - self._first), first))
+        self.command("moveto", first)
+
+
 class ScrolledFrame(tk.Frame):
     """可纵向滚动的内容区：Canvas + 主题滚动条 + 鼠标滚轮。
 
@@ -781,7 +886,7 @@ class ScrolledFrame(tk.Frame):
     center=True 时内容比可视区矮就垂直居中（首页磁贴网格用这个）。
     """
 
-    SB_W = 14
+    SB_W = px(12)
 
     def __init__(self, master, c: dict, center=False, padx=SP["none"], pady=SP["none"]):
         super().__init__(master, bg=c.get("app_bg", "#ffffff"))
@@ -791,25 +896,18 @@ class ScrolledFrame(tk.Frame):
 
         self.canvas = tk.Canvas(self, bg=c.get("app_bg", "#ffffff"),
                                 highlightthickness=0)
-        self.scrollbar = tk.Scrollbar(
-            self, orient="vertical", command=self.canvas.yview,
-            width=self.SB_W, borderwidth=0, relief="flat",
-            elementborderwidth=0, highlightthickness=0, jump=1,
-            troughcolor=c.get("scroll_trough", "#eeeeee"),
-            bg=c.get("scroll_thumb", "#cccccc"),
-            activebackground=c.get("scroll_thumb_active", "#aaaaaa"))
+        self.scrollbar = SlimScrollbar(self, self.C, self.canvas.yview)
         self.body = tk.Frame(self.canvas, bg=c.get("app_bg", "#ffffff"))
         self._win = self.canvas.create_window((0, 0), window=self.body,
                                               anchor="nw")
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True,
                          padx=(padx, 0), pady=pady)
-        self.scrollbar.pack(side="right", fill="y", padx=(6, padx), pady=pady)
+        self.scrollbar.pack(side="right", fill="y", padx=(SP["xs"], padx),
+                            pady=pady)
 
         self.body.bind("<Configure>", self._on_body)
         self.canvas.bind("<Configure>", self._on_canvas)
-        self.scrollbar.bind("<Enter>", lambda e: self._hover(True))
-        self.scrollbar.bind("<Leave>", lambda e: self._hover(False))
 
     # ---- 布局同步 ----
     def _on_body(self, event=None):
@@ -842,17 +940,11 @@ class ScrolledFrame(tk.Frame):
         ch = self.canvas.winfo_height()
         fh = self.body.winfo_reqheight()
         self._scrollable = ch > 1 and fh > ch
-        c = self.C
-        self.scrollbar.configure(
-            troughcolor=c.get("scroll_trough", "#eeeeee"),
-            bg=(c.get("scroll_thumb", "#cccccc") if self._scrollable
-                else c.get("scroll_trough", "#eeeeee")))
+        self.scrollbar.set_enabled(self._scrollable)
 
     def _hover(self, on: bool):
-        if self._scrollable:
-            self.scrollbar.configure(
-                bg=self.C.get("scroll_thumb_active", "#aaaaaa") if on
-                else self.C.get("scroll_thumb", "#cccccc"))
+        """兼容旧调用：悬停高亮现在由 SlimScrollbar 自己管。"""
+        self.scrollbar.set_hover(on)
 
     # ---- 滚轮 ----
     # 这里不自己 bind_all：全局只留 App 一个入口（App._on_wheel），命中谁就

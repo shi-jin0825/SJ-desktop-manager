@@ -233,6 +233,70 @@ class FirstPaintTest(unittest.TestCase):
 
 
 @require_tk
+class SlimScrollbarTest(unittest.TestCase):
+    """自绘滚动条：不再靠 tk.Scrollbar（Windows 下忽略 -bg，深色主题里是白条）。"""
+
+    def setUp(self):
+        self.root = tk.Tk()
+        self.root.geometry("160x400+40+40")
+        from gui.widgets import SlimScrollbar
+        self.calls = []
+        self.sb = SlimScrollbar(
+            self.root,
+            {"app_bg": "#0b0e14", "scroll_thumb": "#3d4557",
+             "scroll_thumb_active": "#525d72"},
+            lambda *a: self.calls.append(a))
+        self.sb.pack(side="right", fill="y")
+        self.root.update()
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def test_hidden_until_scrollable(self):
+        """内容不需要滚动时什么都不画——否则深色页面边上挂一条灰线。"""
+        self.assertEqual(self.sb.find_all(), ())
+        self.sb.set_enabled(True)
+        self.sb.set(0.0, 1.0)
+        self.assertTrue(len(self.sb.find_all()) > 0)
+
+    def test_thumb_matches_fraction(self):
+        self.sb.set_enabled(True)
+        self.sb.set(0.25, 0.50)
+        top, bh = self.sb._thumb()
+        h = self.sb.winfo_height()
+        self.assertAlmostEqual(top, 0.25 * h, delta=2)
+        self.assertAlmostEqual(bh, 0.25 * h, delta=2)
+
+    def test_thumb_has_min_height(self):
+        """内容极长时拇指不能细成一根针，得留可拖的最小高度。"""
+        self.sb.set_enabled(True)
+        self.sb.set(0.0, 0.001)
+        _, bh = self.sb._thumb()
+        self.assertGreaterEqual(bh, 24)
+
+    def test_drag_moves_view(self):
+        self.sb.set_enabled(True)
+        self.sb.set(0.2, 0.4)
+        self.root.update()
+        top, bh = self.sb._thumb()
+        ev = type("E", (), {"y": int(top + bh / 2)})()
+        self.sb._press(ev)
+        self.assertIsNotNone(self.sb._drag)
+        # 往下拖到 90% 高度：first 应该跟着走，并且不超过 1-span
+        self.sb._motion(type("E", (), {"y": int(self.sb.winfo_height() * 0.9)})())
+        self.assertEqual(self.calls[-1][0], "moveto")
+        self.assertGreater(self.calls[-1][1], 0.3)
+        self.assertLessEqual(self.calls[-1][1], 0.8)
+
+    def test_trough_click_pages(self):
+        self.sb.set_enabled(True)
+        self.sb.set(0.5, 0.75)
+        self.root.update()
+        self.sb._press(type("E", (), {"y": 2})())
+        self.assertEqual(self.calls[-1], ("scroll", -1, "pages"))
+
+
+@require_tk
 class ThemeToggleTest(unittest.TestCase):
     """顶栏深浅色切换：图标跟着主题走，按钮能真的画出东西。"""
 

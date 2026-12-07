@@ -781,17 +781,14 @@ class DesktopPage(BasePage):
         sb = getattr(self, "scrollbar", None)
         if sb is None:
             return
-        c = self.C
         ch = self.canvas.winfo_height()
         fh = self.grid_frame.winfo_reqheight()
         self._scrollable = ch > 1 and fh > ch
-        sb.configure(troughcolor=c["scroll_trough"],
-                     bg=c["scroll_thumb"] if self._scrollable else c["scroll_trough"])
+        sb.set_enabled(self._scrollable)
 
     def _hover_scrollbar(self, on: bool):
         if getattr(self, "_scrollable", False):
-            self.scrollbar.configure(
-                bg=self.C["scroll_thumb_active"] if on else self.C["scroll_thumb"])
+            self.scrollbar.set_hover(on)
 
     # ---- 渲染 ----
     def refresh(self, rescan=True):
