@@ -1,20 +1,32 @@
 # -*- coding: utf-8 -*-
 """界面主题：浅色 / 深色两套配色，用户在「设置」里切换并持久化到 config.json。
 
-v2 规范（本次重构）
-------------------
-旧版只有「背景 / 卡片 / 文字 / 次要文字」几档，结果所有表面（画布、卡片、
-顶栏、侧栏）的亮度都挤在 1.03–1.21:1 的区间里——分开它们唯一靠的是 1px、
-对比度 1.07–1.24:1 的发丝线，等于没分开。次要文字也只有一档 #999999
-（在画布上 2.52:1），既要当脚注又要当统计读数，怎么都不达标。
+配色版本：「靛墨」（v1.16.0 起）
+------------------------------
+旧版是蓝紫渐变主色（#3d5bf0 → #5a4fe8）。从用户桌面 16 个真实图标的像素
+聚类看，色相集中在三处：青蓝 30.1%、蓝 17.8%、青绿 14.9%，紫 9.4%，
+暖沙 9.2%——而旧的 232° 蓝紫只覆盖了其中约四分之一，青段完全没有对应。
 
-这里按「语义」而不是「颜色长相」重建：
+本版取「靛蓝主色 + 暖沙侧栏」：
 
-    表面  canvas / card / subtle / raised      —— 四档，互相差 ≥1.08:1
+    主色   accent #1f47c9（226°），接 Edge / 飞书 / VS Code 那批深蓝图标；
+           accent_2 拉到 243° 取紫，渐变两端只跨 17.7°，是「蓝→靛」不是彩虹。
+    暖区   235px 侧栏整块用暖沙 #faf6f0，是全界面唯一的暖色区域，与冷
+           内容区形成冷暖分区。暖色被严格限制在 sidebar / sidebar_hover /
+           warn 三处，别处一律不用，否则分区感会垮。
+    语义   ok / warn / danger 三色的明度阶梯在 1.14–1.27 之间，且两种主题下
+           danger 都是与背景对比最高的一档——语义优先级不会被主题翻转掉。
+
+规范
+----
+    表面  canvas / card / subtle / raised      —— 四档，相邻差 ≥1.08:1
     文字  text_1 / text_2 / text_3 / text_4    —— 四档，前三档在所有表面上 ≥4.5:1
     描边  border / border_strong / divider     —— 边界与分隔分开表达
     强调  accent / accent_2 / accent_soft / accent_fg
     语义  ok / warn / danger
+
+所有数值都在 tests/test_design.py 里被自动校验，改色前先看那里有什么门槛。
+逐项对比度见 CHANGELOG v1.16.0 的自检表。
 
 **兼容**：旧键（app_bg、panel_bg、text_muted、sidebar_muted …）全部保留为
 别名，数值指向对应的新键。60 多处调用点不必同批改动，也不会出现「有的地方
@@ -27,126 +39,131 @@ v2 规范（本次重构）
 PALETTE = {
     "light": {
         # ---- 表面：从最深（画布）到最浅（卡片）----
-        "canvas": "#eaedf4",          # 页面背景 / 内容区
-        "card": "#ffffff",            # 卡片、磁贴、弹窗内容、侧栏、顶栏
-        "subtle": "#f4f6fc",          # 搜索框、输入区（比卡片低一档）
-        "raised": "#ffffff",          # 卡片之上的卡片（浅色下与 card 同色，靠描边区分）
+        # 画布是「带蓝偏的冷灰」而不是中性灰，冷调来自桌面图标的青蓝主色
+        "canvas": "#dde2ec",          # 页面背景 / 内容区（L*89.8）
+        "card": "#ffffff",            # 卡片、磁贴、弹窗内容、顶栏（画布上 1.30:1）
+        "subtle": "#e8ecf4",          # 搜索框、输入区（画布上 1.10:1）
+        "raised": "#f4f6fa",          # 卡片之上的卡片（subtle 上 1.09:1）
 
         # ---- 描边 ----
-        "border": "#d5dbe9",          # 卡片 / 磁贴 / 输入框的可见边界（1.39:1）
-        "border_strong": "#c0c9da",   # hover、强化边界（1.67:1）
-        "divider": "#e8ecf5",         # 分隔线（只用在不承担边界职责的地方）
+        "border": "#bec6d6",          # 卡片 / 磁贴 / 输入框的可见边界（画布 1.32:1）
+        "border_strong": "#a4aec2",   # hover、强化边界（画布 1.72:1）
+        "divider": "#cbd2e1",         # 分隔线（只用在不承担边界职责的地方）
 
         # ---- 文字：四级，前三档 AA ----
-        "text_1": "#1e2430",          # 标题、正文强调、数字（画布上 13.3:1）
-        "text_2": "#4f5a70",          # 正文（画布上 5.9:1）
-        "text_3": "#5f697d",          # 次要信息，最小可用档（画布 4.7 / 卡片 5.5 / 浅底 5.1）
-        "text_4": "#8b93a6",          # 仅大字（≥18px）或纯装饰，禁止用于正文
+        "text_1": "#101526",          # 标题、正文强调、数字（画布 14.0:1）
+        "text_2": "#3a4460",          # 正文（画布 7.4:1）
+        "text_3": "#4a5572",          # 次要信息，最小可用档（画布 5.7 / 卡片 7.4）
+        "text_4": "#6f7891",          # 仅大字（≥18px）或纯装饰，禁止用于正文
 
         # ---- 强调 ----
-        "accent": "#3d5bf0",          # 选中、主操作（白底 5.31 / 画布 4.53）
-        "accent_hover": "#3149d8",
-        "accent_2": "#5a4fe8",        # 渐变另一端（收敛过，不再紫得跳）
-        "accent_2_hover": "#4a3fdc",
-        "accent_soft": "#e9edff",     # 选中底、统计底槽（其上的强调色仍达 4.56:1）
-        "accent_fg": "#ffffff",       # 强调色上的文字
+        "accent": "#1f47c9",          # 选中、主操作（白底 7.5 / 画布 5.8，色相 226°）
+        "accent_hover": "#193aa8",
+        "accent_2": "#3c34b8",        # 渐变另一端（243°），与 accent 只跨 17.7°
+        "accent_2_hover": "#312a9a",
+        "accent_soft": "#e2e7f9",     # 选中底、统计底槽（其上的强调色 6.1:1）
+        "accent_fg": "#ffffff",       # 强调色上的文字（7.5:1）
 
         # ---- 语义 ----
-        "ok": "#0d7a4a",
-        "warn": "#9a6400",
-        "danger": "#c8323c",
+        # 三色明度阶梯 danger 34.0 → warn 37.5 → ok 41.8（L*），danger 恒最醒目
+        "ok": "#2e6f45",
+        "warn": "#92400e",            # 暖色三处之一：色相 22.7°
+        "danger": "#99202e",
 
         # ---- 结构件 ----
-        "sidebar": "#ffffff",
-        "sidebar_hover": "#f4f6fc",
-        "sidebar_active": "#e9edff",
+        # 侧栏是暖沙：全界面唯一的暖区，与冷色内容区形成分区（本版核心纪律）
+        "sidebar": "#faf6f0",
+        "sidebar_hover": "#f0e8dc",
+        "sidebar_active": "#dde3f7",  # 选中项仍用冷色，避免和暖底混成一片
         "topbar": "#ffffff",
-        "dialog": "#eaedf4",
+        "dialog": "#dde2ec",
         "menu": "#ffffff",
-        "menu_fg": "#1e2430",
-        "menu_active": "#e9edff",
-        "list_sel": "#e9edff",
+        "menu_fg": "#101526",
+        "menu_active": "#e2e7f9",
+        "list_sel": "#e2e7f9",
 
         # ---- 控件 ----
-        "panel_hover": "#f1f4fb",     # 磁贴 / 按钮 hover（比 subtle 再实一点）
-        "nav_icon": "#4f5a70",
-        "search": "#f4f6fc",
-        "tile_border": "#d5dbe9",
-        "folder": "#e9edff",
-        "folder_hover": "#dde4ff",
+        "panel_hover": "#ecf0f7",     # 磁贴 / 按钮 hover（比 subtle 再实一点）
+        "nav_icon": "#454f6b",
+        "search": "#e8ecf4",
+        "tile_border": "#bec6d6",
+        "folder": "#e2e7f9",
+        "folder_hover": "#d3daf4",
         "folder_panel": "#ffffff",
-        "folder_panel_outline": "#d5dbe9",
-        "placeholder": "#eef1f8",
-        "placeholder_outline": "#d5dbe9",
-        "empty_text": "#8b93a6",
-        "scroll_trough": "#e9edf5",
-        "scroll_thumb": "#c3cbdb",
-        "scroll_thumb_active": "#a7b2c6",
-        "stat_bar": "#3d5bf0",
+        "folder_panel_outline": "#bec6d6",
+        "placeholder": "#f4f6fa",
+        "placeholder_outline": "#bec6d6",
+        "empty_text": "#6f7891",
+        "scroll_trough": "#e8ecf4",
+        "scroll_thumb": "#b8c1d4",
+        "scroll_thumb_active": "#99a5bd",
+        "stat_bar": "#1f47c9",
         # 底槽不能复用 accent_soft：统计条直接画在画布上，而 accent_soft 与
         # 画布只差 1.01:1，0% 的行会整条看不见（实测截图确认）。
-        "stat_bar_bg": "#d4dcee",
-        # 阴影取「偏冷的深蓝灰」而不是浅灰：它是以 alpha 叠加的（见
-        # gui/elevation），浅灰叠上去几乎看不出来，深蓝灰才能在暖白画布上
-        # 压出一圈柔和的投影
-        "shadow": "#4a5670",
+        "stat_bar_bg": "#d0d7e6",
+        # 阴影取「偏冷的深靛」而不是浅灰：它是以 alpha 叠加的（见
+        # gui/elevation），浅灰叠上去几乎看不出来，深靛才能在画布上压出投影
+        "shadow": "#1c2338",
     },
     "dark": {
         # 深色不是把浅色反过来：卡片要比画布「更亮」才有抬升感，
         # 阴影在近黑背景上几乎不可见，层级只能靠表面明度差表达。
-        "canvas": "#101319",
-        "card": "#1c212a",
-        "subtle": "#242935",
-        "raised": "#2a3039",
+        # 画布 L*3.9 不能再黑：再往下会被误读成「窗口露底」
+        "canvas": "#0b0e14",
+        "card": "#1c2130",
+        "subtle": "#141822",
+        "raised": "#242a38",
 
-        "border": "#343b48",
-        "border_strong": "#454e5f",
-        "divider": "#2a3040",
+        "border": "#313848",
+        "border_strong": "#454d61",
+        "divider": "#283041",
 
-        "text_1": "#e9ecf2",
-        "text_2": "#a9b1c1",
-        "text_3": "#9099ab",
-        "text_4": "#6f7889",
+        "text_1": "#eaecf4",
+        "text_2": "#aab2c6",
+        "text_3": "#8e97ad",          # 卡片上 5.5:1，深色下最紧的一档
+        "text_4": "#737d93",
 
-        "accent": "#7d95ff",
-        "accent_hover": "#94a8ff",
-        "accent_2": "#9a86ff",
-        "accent_2_hover": "#ab9bff",
-        "accent_soft": "#222a3e",
-        "accent_fg": "#0f1320",
+        # 深色下强调色提亮 + 降饱和（S 73%→64%），避免近黑底上「发光刺眼」
+        "accent": "#8c9ce6",
+        "accent_hover": "#9caaec",
+        "accent_2": "#a296e2",
+        "accent_2_hover": "#b3a8ea",
+        "accent_soft": "#1e2438",
+        "accent_fg": "#0d1017",
 
-        "ok": "#4ecb8e",
-        "warn": "#e0a63c",
-        "danger": "#ff7a84",
+        "ok": "#3fa26f",
+        "warn": "#d09a52",
+        "danger": "#ec9aa6",
 
-        "sidebar": "#1c212a",
-        "sidebar_hover": "#242935",
-        "sidebar_active": "#222a3e",
-        "topbar": "#1c212a",
-        "dialog": "#101319",
-        "menu": "#1c212a",
-        "menu_fg": "#e9ecf2",
-        "menu_active": "#222a3e",
-        "list_sel": "#222a3e",
+        # 深色侧栏不做暖沙：暖色在近黑底上会变成一块脏黄，冷暖分区只在浅色成立
+        "sidebar": "#0f131d",
+        "sidebar_hover": "#191d29",
+        "sidebar_active": "#232a3e",
+        "topbar": "#0f131d",
+        "dialog": "#0b0e14",
+        "menu": "#1c2130",
+        "menu_fg": "#eaecf4",
+        "menu_active": "#1e2438",
+        "list_sel": "#1e2438",
 
-        "panel_hover": "#2a303c",
-        "nav_icon": "#a9b1c1",
-        "search": "#242935",
-        "tile_border": "#343b48",
-        "folder": "#222a3e",
-        "folder_hover": "#2a3450",
-        "folder_panel": "#1c212a",
-        "folder_panel_outline": "#343b48",
-        "placeholder": "#2a3039",
-        "placeholder_outline": "#343b48",
-        "empty_text": "#6f7889",
-        "scroll_trough": "#1a1f27",
-        "scroll_thumb": "#414a5a",
-        "scroll_thumb_active": "#566174",
-        "stat_bar": "#7d95ff",
-        "stat_bar_bg": "#2e3547",
+        "panel_hover": "#1f2533",
+        "nav_icon": "#8f99b0",
+        "search": "#141822",
+        "tile_border": "#313848",
+        "folder": "#1e2438",
+        "folder_hover": "#252d45",
+        "folder_panel": "#1c2130",
+        "folder_panel_outline": "#313848",
+        "placeholder": "#242a38",
+        "placeholder_outline": "#313848",
+        "empty_text": "#737d93",
+        "scroll_trough": "#141822",
+        "scroll_thumb": "#3d4557",
+        "scroll_thumb_active": "#525d72",
+        "stat_bar": "#8c9ce6",
+        "stat_bar_bg": "#171c28",
         # 近黑底上阴影只能靠「更黑」表达深浅，再淡就等于没画
-        "shadow": "#05070b",
+        "shadow": "#000000",
     },
 }
 
@@ -157,7 +174,7 @@ ALIASES = {
     "card_bg": "card",
     "panel_active": "panel_hover",
     "text": "text_1",
-    "text_muted": "text_3",          # 2.52:1 → 4.7:1，这是本次可读性修复的核心一条
+    "text_muted": "text_3",          # 2.52:1 → 5.7:1，这是本次可读性修复的核心一条
     "sidebar_bg": "sidebar",
     "sidebar_muted": "text_3",
     "topbar_bg": "topbar",

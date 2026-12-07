@@ -23,11 +23,12 @@ from gui.theme import (ALIASES, SURFACE_KEYS, TEXT_KEYS,  # noqa: E402
 try:
     # gui.pages 顶层 import tkinter：无 tk 的环境（CI Linux / 精简 Python）
     # 导入即崩，连不依赖 GUI 的文本扫描用例也一起被拖下水，所以包一层
-    from gui.pages import TILE_SIZE, TILE_PRESETS, tile_scale  # noqa: E402
+    from gui.pages import (TILE_SIZE, TILE_PRESETS, plan_button_rows,  # noqa: E402
+                           tile_scale)
     _HAS_PAGES = True
 except ImportError:
     _HAS_PAGES = False
-    TILE_SIZE = TILE_PRESETS = tile_scale = None
+    TILE_SIZE = TILE_PRESETS = tile_scale = plan_button_rows = None
 
 require_pages = unittest.skipUnless(
     _HAS_PAGES, "当前 Python 没有 tkinter，跳过 gui.pages 相关用例")
@@ -177,6 +178,53 @@ class TileScaleTest(unittest.TestCase):
             _, card = CategoryWindow._plan(w - 300)      # 分类窗口通常比主窗口小
             tile = int(round(TILE_SIZE * tile_scale(w)))
             self.assertLessEqual(card, tile, w)
+
+
+@require_pages
+class ButtonRowPlanTest(unittest.TestCase):
+    """工具栏分行：核心约束是「每行总宽不超过容器」。
+
+    溢出的按钮不是报错而是静默消失——它仍存在于控件树里，只是画在容器
+    外面，用户看不见也点不到。这个位置连着出过两次问题（固定 pack、
+    固定估宽），所以锁住这条。
+    """
+
+    def _check(self, widths, gap, avail):
+        rows = plan_button_rows(widths, gap, avail)
+        flat = sorted(i for r in rows for i in r)
+        self.assertEqual(flat, list(range(len(widths))), "每个按钮必须恰好出现一次")
+        for r in rows:
+            self.assertTrue(r, "不允许空行")
+            total = sum(widths[i] for i in r) + gap * (len(r) - 1)
+            self.assertLessEqual(total, avail,
+                                 "行宽 %d 超出容器 %d，按钮会被裁掉" % (total, avail))
+        return rows
+
+    def test_fits_in_one_row(self):
+        rows = self._check([125] * 5, 16, 1008)
+        self.assertEqual(len(rows), 1)
+
+    def test_wide_buttons_wrap_without_overflow(self):
+        """1280 宽窗口 + 折叠侧栏的真实尺寸：主按钮 240+，5 个放不下。"""
+        rows = self._check([246, 246, 235, 249, 110], 16, 1087)
+        self.assertEqual(len(rows), 2)
+
+    def test_balanced_not_orphan(self):
+        """折成两行时应该是 3+2，不该让第二行只剩一个按钮。"""
+        rows = self._check([246] * 5, 16, 1087)
+        self.assertEqual([len(r) for r in rows], [3, 2])
+
+    def test_narrow_container_one_per_row(self):
+        rows = self._check([200, 200, 200], 16, 250)
+        self.assertEqual([len(r) for r in rows], [1, 1, 1])
+
+    def test_single_button_wider_than_container(self):
+        """单个按钮比容器还宽也要返回它，不能丢（宁可裁一点，不能不显示）。"""
+        rows = plan_button_rows([900], 16, 400)
+        self.assertEqual(rows, [[0]])
+
+    def test_empty(self):
+        self.assertEqual(plan_button_rows([], 16, 800), [])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#技术架构与工程亮点)
-[![Version](https://img.shields.io/badge/version-v1.15.1-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.15.1)
+[![Version](https://img.shields.io/badge/version-v1.16.0-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.16.0)
 [![Tests](https://img.shields.io/badge/tests-62%20passing-success?style=flat-square)](#测试与持续集成)
 [![CI](https://img.shields.io/github/actions/workflow/status/shi-jin0825/SJ-desktop-manager/tests.yml?style=flat-square&label=CI)](https://github.com/shi-jin0825/SJ-desktop-manager/actions/workflows/tests.yml)
 [![Code Size](https://img.shields.io/badge/code%20size-~10.3k%20LOC-informational?style=flat-square)](#项目结构)
@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.15.1，累计 39 个版本，约 13,000 行 Python**，并配有 **112 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.16.0，累计 40 个版本，约 13,300 行 Python**，并配有 **118 项自动化测试** 与跨平台 CI。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -415,6 +415,14 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
+### v1.16.0 — 换一套「靛墨」配色：靛蓝主色 + 暖沙侧栏
+
+- 配色从蓝紫渐变换成「靛墨」：主色 `#1f47c9`（色相 226°，接住桌面图标里占 17.8% 的那批深蓝）、侧栏整块暖沙 `#faf6f0` 成为全界面唯一暖区，与冷色内容区形成冷暖分区
+- 取色不是凭感觉：对桌面 16 个图标做饱和度加权的色相聚类（青蓝 30.1% / 蓝 17.8% / 青绿 14.9% / 紫 9.4% / 暖沙 9.2%），旧主色 232° 只覆盖了其中约四分之一
+- 深色主题独立调值：强调色提亮并降饱和（S 73% → 64%），避免近黑底上「发光刺眼」；语义三色的明度阶梯在两种主题下方向相反，保证 `danger` 恒为对比最高的一档
+- 令牌键零增删、只换值，`core/` 与所有调用点零改动；全部对比度纳入 `test_design.py` 自动校验
+- 顺带修掉工具栏静默丢按钮的 bug：`_button_row` 以前按固定估宽 156 算列数，主操作按钮实际 240+，最后一个按钮被挤出容器（1280 宽下「刷新」看不见也点不到）；改为按真实宽度分行，5 个按钮折行是 3+2 而不是 4+1，并补 6 项测试
+
 ### v1.15.1 — 退出不再拦一道「确定要退出吗」
 
 - 去掉退出确认弹窗：侧栏「退出」与窗口关闭按钮共用 `App._quit`，一处改动两边生效
@@ -499,7 +507,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.15.1 across 39 releases, ~13,000 lines of Python, 112 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.16.0 across 40 releases, ~13,300 lines of Python, 118 automated tests**, and a cross-platform CI matrix.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 

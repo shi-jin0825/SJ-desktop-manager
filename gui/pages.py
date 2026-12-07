@@ -78,8 +78,44 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.15.1"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.16.0"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
+
+
+def plan_button_rows(widths, gap, avail):
+    """把工具栏按钮分到若干行，返回每行的下标列表。
+
+    规则：先按总宽算出最少要几行，再把按钮数均分到这些行，避免出现
+    「4+1」这种折行后尾巴只剩一个按钮的排布；分完之后仍逐行校验宽度，
+    某行放不下就提前换行（按钮宽度不均时兜底）。
+
+    抽成纯函数是因为这里连着出过两次问题：最早固定一行 pack，窗口一窄
+    右边的按钮就被挤出可视区；后来改成按固定估宽算列数，估宽跟不上真实
+    宽度，最后一个按钮仍然溢出容器。溢出是静默的——按钮还在、就是看不见
+    也点不到，所以必须有测试守着。
+    """
+    n = len(widths)
+    if n == 0:
+        return []
+    if avail <= 1:
+        return [list(range(n))]
+
+    total = sum(widths) + gap * (n - 1)
+    n_rows = max(1, -(-total // int(avail)))
+    per_row = max(1, -(-n // n_rows))
+
+    rows, cur, row_w = [], [], 0
+    for i, bw in enumerate(widths):
+        need = bw + (gap if cur else 0)
+        if cur and (row_w + need > avail or len(cur) >= per_row):
+            rows.append(cur)
+            cur, row_w = [], 0
+            need = bw
+        cur.append(i)
+        row_w += need
+    if cur:
+        rows.append(cur)
+    return rows
 
 
 class CategoryWindow(tk.Toplevel):
@@ -238,8 +274,6 @@ class BasePage(tk.Frame):
     def on_hide(self):
         pass
 
-    BTN_W = 156         # 按钮估宽：用来算一行能放几个（自动换行用，跟着大按钮走）
-
     def _card_buttons(self, parent, actions, side="right"):
         """卡片里的按钮：和工具栏同一套胶囊按钮语言，只是小一号。
 
@@ -304,34 +338,43 @@ class BasePage(tk.Frame):
         return host
 
     def _button_row(self, parent, items):
-        """一排会自动换行的按钮：(图标, 文字, 命令, 是否主操作)。
+        """一排会自动换行的按钮：(图标, 文字, 命令, 是否主操作[, 是否弱操作])。
 
-        以前固定一行 pack 到底，窗口缩小时右边的按钮直接被挤出可视区。
-        现在按容器宽度决定每行放几个，窄窗口自动折行。
+        以前固定一行 pack 到底，窗口缩小时右边的按钮直接被挤出可视区；
+        后来改成按固定估宽算列数，但估宽永远追不上真实宽度——主操作按钮
+        内边距更大，「新建分类」实测 240+，按 156 估会多算一列，最后一个
+        按钮被推出容器：看不见、也点不到（1280 宽窗口下「刷新」就是这么
+        丢的）。现在先建按钮、量出各自真实宽度，再分行。
         """
         grid = tk.Frame(parent, bg=self.C["app_bg"])
         # 必须 expand：空容器请求宽度是 0，不撑开的话它永远量不到宽度，
         # 按钮也就永远不会创建（先有宽度才有按钮，不是先有按钮才有宽度）
         grid.pack(side="left", fill="x", expand=True)
-        state = {"n": 0}
+        state = {"w": 0}
 
         def relayout(_=None):
             w = grid.winfo_width()
             if w <= 1:
                 return
-            n = max(1, min(len(items), w // self.BTN_W))
-            if n == state["n"] and grid.winfo_children():
+            if w == state["w"] and grid.winfo_children():
                 return
-            state["n"] = n
+            state["w"] = w
             for child in grid.winfo_children():
                 child.destroy()
-            for i, spec in enumerate(items):
+
+            btns = []
+            for spec in items:
                 icon, text, cmd, primary = spec[:4]
                 ghost = spec[4] if len(spec) > 4 else False
-                ModernButton(grid, text=text, command=cmd, c=self.C,
-                             icon=icon, primary=primary, ghost=ghost).grid(
-                    row=i // n, column=i % n, padx=(SP["none"], SP["md"]), pady=(SP["none"], SP["sm"]),
-                    sticky="w")
+                btns.append(ModernButton(grid, text=text, command=cmd, c=self.C,
+                                         icon=icon, primary=primary, ghost=ghost))
+
+            gap = SP["md"]
+            rows = plan_button_rows([b.W for b in btns], gap, w)
+            for row, idxs in enumerate(rows):
+                for col, i in enumerate(idxs):
+                    btns[i].grid(row=row, column=col, padx=(SP["none"], gap),
+                                 pady=(SP["none"], SP["sm"]), sticky="w")
 
         grid.bind("<Configure>", relayout)
         return grid
