@@ -15,6 +15,7 @@ from tkinter import font as tkfont
 from tkinter import messagebox
 
 from gui.navicons import ICONS, IconLabel, draw_icon
+from gui import elevation
 from gui import fonts
 from gui.tokens import BAR_H, BTN_H_LG, BTN_H_SM, BTN_PAD, CHECKBOX, FS, RADIO, SP, px
 
@@ -744,15 +745,24 @@ class RoundedCheck(tk.Frame):
         super().__init__(master, bg=self.bg, cursor="hand2")
 
         s = CHECKBOX
+        # 焦点环用 Canvas 自带的 highlight：获得焦点时 Tk 自己把它画成
+        # highlightcolor、失焦时画成 highlightbackground（= 底色，看不见）。
+        # 以前是自己画一圈 1px 虚线，方框套在圆上会散成一圈点；而且那圈虚线
+        # 只能画在控件的画布里面，压着图形本体。
+        hl = px(2)
+        self._hl = hl
         self._cv = tk.Canvas(self, width=s, height=s, bg=self.bg,
-                             highlightthickness=0, cursor="hand2",
-                             takefocus=1)
-        self._cv.pack(side="left", padx=(SP["none"], SP["sm"]))
+                             highlightthickness=hl,
+                             highlightbackground=self.bg,
+                             highlightcolor=c.get("accent", "#1f47c9"),
+                             cursor="hand2", takefocus=1)
+        # 画布总宽多了 2*hl，把这段从右侧留白里扣掉，文字位置不动
+        self._cv.pack(side="left",
+                      padx=(SP["none"], max(SP["xs"], SP["sm"] - 2 * hl)))
         if text:
             tk.Label(self, text=text, bg=self.bg, fg=c.get("text", "#222222"),
                      font=fonts.font(font_size or FS["sm"]),
                      cursor="hand2").pack(side="left")
-        self._focus = False
         self._draw()
         # 整行可点：Frame 自己 + Canvas + Label 都要绑（Tk 事件不冒泡）
         for w in (self, self._cv, *self.winfo_children()):
@@ -760,33 +770,36 @@ class RoundedCheck(tk.Frame):
         # 键盘可达：Tab 能停在这里，空格切换
         self._cv.bind("<space>", self._toggle)
         self._cv.bind("<Return>", self._toggle)
-        self._cv.bind("<FocusIn>", lambda e: self._set_focus(True))
-        self._cv.bind("<FocusOut>", lambda e: self._set_focus(False))
 
     def _draw(self):
         c, s = self.c, CHECKBOX
         self._cv.delete("all")
-        r = max(px(4), s // 5)
-        if self.var.get():
-            rounded_rect(self._cv, 1, 1, s - 1, s - 1, r,
-                         fill=c["accent"], outline="")
-            self._cv.create_line(s * 0.26, s * 0.52, s * 0.44, s * 0.70,
-                                 s * 0.74, s * 0.30, fill="white",
-                                 width=max(2, px(2)), capstyle="round",
-                                 joinstyle="round", smooth=True)
+        on = bool(self.var.get())
+        # 内容要内缩一个 highlight 厚度：Tk 的焦点环是压在画布原点那圈上的，
+        # 从 (0,0) 画图会被它盖掉左上角（圆看着像被切了一刀）
+        o = self._hl
+        # 走抗锯齿 PNG：create_polygon / create_line 在 Tk 里没有抗锯齿，
+        # 20pt 的框在 200% 下就是一排台阶（细节见 elevation.control_photo）
+        img = elevation.control_photo(self._cv, s, "check", on, c)
+        if img is not None:
+            self._img = img
+            self._cv.create_image(o, o, image=img, anchor="nw")
         else:
-            rounded_rect(self._cv, 1, 1, s - 1, s - 1, r,
-                         fill=c["panel_bg"], outline=c["divider"], width=1)
-        if self._focus:
-            # 键盘用户得看得见自己在哪：1px 虚线环，不改变控件尺寸
-            self._cv.create_rectangle(0, 0, s - 1, s - 1,
-                                      outline=c["accent"], width=1,
-                                      dash=(2, 2))
-
-    def _set_focus(self, on):
-        if on != self._focus:
-            self._focus = on
-            self._draw()
+            r = max(px(4), s // 5)
+            if on:
+                rounded_rect(self._cv, o + 1, o + 1, o + s - 1, o + s - 1, r,
+                             fill=c["accent"], outline="")
+                self._cv.create_line(o + s * 0.26, o + s * 0.52,
+                                     o + s * 0.44, o + s * 0.70,
+                                     o + s * 0.74, o + s * 0.30,
+                                     fill=c.get("accent_fg", "white"),
+                                     width=max(2, px(2)), capstyle="round",
+                                     joinstyle="round", smooth=True)
+            else:
+                rounded_rect(self._cv, o + 1, o + 1, o + s - 1, o + s - 1, r,
+                             fill=c["panel_bg"],
+                             outline=c.get("control_border") or c["divider"],
+                             width=1)
 
     def _toggle(self, _=None):
         self.var.set(not self.var.get())
@@ -810,14 +823,19 @@ class RoundedRadio(tk.Frame):
         self._value = value
         self.var = variable if variable is not None else tk.StringVar(master)
         self.command = command
-        self._focus = False
         super().__init__(master, bg=self.bg, cursor="hand2")
 
         s = RADIO
+        # 焦点环交给 Canvas 自带的 highlight（见 RoundedCheck 的说明）
+        hl = px(2)
+        self._hl = hl
         self._cv = tk.Canvas(self, width=s, height=s, bg=self.bg,
-                             highlightthickness=0, cursor="hand2",
-                             takefocus=1)
-        self._cv.pack(side="left", padx=(SP["none"], SP["sm"]))
+                             highlightthickness=hl,
+                             highlightbackground=self.bg,
+                             highlightcolor=c.get("accent", "#1f47c9"),
+                             cursor="hand2", takefocus=1)
+        self._cv.pack(side="left",
+                      padx=(SP["none"], max(SP["xs"], SP["sm"] - 2 * hl)))
         if text:
             self._label = tk.Label(self, text=text, bg=self.bg,
                                    fg=c.get("text", "#222222"),
@@ -829,8 +847,6 @@ class RoundedRadio(tk.Frame):
             w.bind("<Button-1>", self._select)
         self._cv.bind("<space>", self._select)
         self._cv.bind("<Return>", self._select)
-        self._cv.bind("<FocusIn>", lambda e: self._set_focus(True))
-        self._cv.bind("<FocusOut>", lambda e: self._set_focus(False))
         # 外部代码也可能直接改变量（比如恢复默认值），跟着重画
         try:
             self.var.trace_add("write", lambda *a: self._draw())
@@ -841,26 +857,26 @@ class RoundedRadio(tk.Frame):
         c, s = self.c, RADIO
         self._cv.delete("all")
         on = self._value is None or self.var.get() == self._value
-        pad = 1
-        if on:
-            self._cv.create_oval(pad, pad, s - pad, s - pad,
-                                 outline=c["accent"], width=max(2, px(2)),
-                                 fill=c["panel_bg"])
-            r = s * 0.22
-            self._cv.create_oval(s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r,
-                                 fill=c["accent"], outline="")
+        o = self._hl          # 同上：内容要避开画布的焦点环
+        img = elevation.control_photo(self._cv, s, "radio", on, c)
+        if img is not None:
+            self._img = img
+            self._cv.create_image(o, o, image=img, anchor="nw")
         else:
-            self._cv.create_oval(pad, pad, s - pad, s - pad,
-                                 outline=c["divider"], width=1,
-                                 fill=c["panel_bg"])
-        if self._focus:
-            self._cv.create_oval(0, 0, s - 1, s - 1, outline=c["accent"],
-                                 width=1, dash=(2, 2))
-
-    def _set_focus(self, on):
-        if on != self._focus:
-            self._focus = on
-            self._draw()
+            pad = o + 1
+            ring = c.get("control_border") or c["divider"]
+            if on:
+                self._cv.create_oval(pad, pad, pad + s - 2, pad + s - 2,
+                                     outline=c["accent"], width=max(2, px(2)),
+                                     fill=c["panel_bg"])
+                r = s * 0.22
+                cx = o + s / 2
+                self._cv.create_oval(cx - r, cx - r, cx + r, cx + r,
+                                     fill=c["accent"], outline="")
+            else:
+                self._cv.create_oval(pad, pad, pad + s - 2, pad + s - 2,
+                                     outline=ring, width=1,
+                                     fill=c["panel_bg"])
 
     def _select(self, _=None):
         if self._value is not None and self.var.get() != self._value:

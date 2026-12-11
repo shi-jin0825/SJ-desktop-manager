@@ -333,6 +333,55 @@ class ChoiceControlTest(unittest.TestCase):
         from gui.tokens import CHECKBOX
         self.assertLessEqual(CHECKBOX, 22)
 
+    def test_controls_are_drawn_as_antialiased_images(self):
+        """勾选框 / 单选是一张抗锯齿 PNG，不是 create_oval / create_polygon。
+
+        Tk 画圆和圆角矩形都不做抗锯齿：20pt 的框在 200% 下只剩一圈台阶，
+        未选态那条 1px 描边更是糊成一团。这里守住「每个状态一张图」。
+        """
+        from gui.widgets import RoundedCheck, RoundedRadio
+        var = tk.BooleanVar(master=self.root, value=False)
+        cb = RoundedCheck(self.root, self.c, text="x", variable=var)
+        self.assertEqual(len(cb._cv.find_all()), 1, "勾选框应该只画一张图")
+        off = cb._img
+        self.assertIsNotNone(off, "没画图 = 退回了矢量画法")
+        # 图要让开 Canvas 的焦点环：Tk 的 highlight 压在原点那圈上，
+        # 从 (0,0) 画图会被盖掉左上角（圆看着像被切了一刀）
+        hl = int(cb._cv.cget("highlightthickness"))
+        self.assertGreater(hl, 0, "焦点环靠 highlight，厚度不能是 0")
+        ix, iy = cb._cv.coords(cb._cv.find_all()[0])
+        self.assertEqual((int(ix), int(iy)), (hl, hl), "图像被焦点环压住了")
+        cb._toggle()
+        self.assertIsNot(cb._img, off, "选中态要换成另一张图")
+
+        svar = tk.StringVar(master=self.root, value="a")
+        ra = RoundedRadio(self.root, self.c, text="A", value="a",
+                          variable=svar)
+        self.assertEqual(len(ra._cv.find_all()), 1, "单选应该只画一张图")
+        self.assertIsNotNone(ra._img)
+
+    def test_control_art_has_soft_edges_and_a_full_check(self):
+        """像素级：边缘要有半透明过渡，勾要是一整条而不是一个点。"""
+        from gui import elevation
+        c = self.c
+        kw = (elevation._rgb(c["panel_bg"]), elevation._rgb(c["control_border"]),
+              elevation._rgb(c["accent"]), elevation._rgb(c["accent_fg"]))
+        size = 40
+        radio = elevation._control_rgba(size, "radio", False, *kw)
+        alphas = [radio[i * 4 + 3] for i in range(size * size)]
+        self.assertTrue(any(0 < a < 255 for a in alphas),
+                        "圆圈边缘没有半透明像素 = 没有抗锯齿")
+
+        mark = elevation._rgb(c["accent_fg"])
+        check = elevation._control_rgba(size, "check", True, *kw)
+        dark = 0
+        for i in range(size * size):
+            px = check[i * 4:i * 4 + 3]
+            if all(abs(px[k] - mark[k]) < 14 for k in range(3)):
+                dark += 1
+        # 40pt 的框里勾约占 200 个像素；只画出拐点那个点时只有十几个
+        self.assertGreater(dark, 80, "勾缩成了一个墨点（两段笔画取错了交并）")
+
     def test_checkbox_toggles_and_is_focusable(self):
         from gui.widgets import RoundedCheck
         var = tk.BooleanVar(master=self.root, value=False)
@@ -356,11 +405,16 @@ class ChoiceControlTest(unittest.TestCase):
                           variable=var, command=lambda: hits.append(var.get()))
         self.assertEqual(int(rb._cv.cget("takefocus")), 1)
         self.assertTrue(rb._cv.bind("<space>"), "空格键要能选中")
-        self.assertGreaterEqual(len(ra._cv.find_all()), 2)   # 环 + 内点
+        # 单选现在是**一张抗锯齿 PNG**（环 + 内点合在一张图里），不再是
+        # create_oval 的「矢量环 + 矢量点」：Tk 的圆没有抗锯齿，20pt 下是台阶
+        self.assertEqual(len(ra._cv.find_all()), 1, "单选应该只画一张图")
+        img_on = ra._img
+        self.assertIsNotNone(img_on, "没画图说明退回了矢量画法")
         rb._select()
         self.assertEqual(var.get(), "b")
         self.assertEqual(hits, ["b"])
-        self.assertEqual(len(ra._cv.find_all()), 1)          # 变成空心环
+        self.assertIsNot(ra._img, img_on, "未选中态应该换成空心环那张图")
+        self.assertEqual(len(ra._cv.find_all()), 1)
 
 
 @require_tk

@@ -337,6 +337,133 @@ def _bg_of(widget) -> str:
             return "#ffffff"
 
 
+# ---------------------------------------------------------------- 勾选 / 单选图形
+# 勾选框和单选圈原来是 Canvas 上的 create_polygon / create_oval：Tk 画圆和
+# 圆角矩形都**不做抗锯齿**，20pt 的框放大到 200% 就是一圈台阶；未选态那条
+# 1px 描边（border 只有 1.3:1）更是只剩一团糊影。这里和卡片底板走同一条路：
+# 用距离场算覆盖率 → 抗锯齿 RGBA → PNG，一帧只画一张图。
+_controls = {}          # (解释器, 尺寸, 形状, 选中, 各色) -> PhotoImage
+
+
+def _cover(d: float) -> float:
+    """有符号距离 → 覆盖率：边界上取半，±0.5px 分别到 1 / 0。
+
+    0.5px 的抗锯齿带在 200% 缩放下正好是一个物理像素：既不会糊成光晕，
+    也不会留下锯齿台阶。
+    """
+    if d <= -0.5:
+        return 1.0
+    if d >= 0.5:
+        return 0.0
+    return 0.5 - d
+
+
+def _band(d: float, width: float) -> float:
+    """贴着边界**向内**一条宽 width 的带（描边）的覆盖率。"""
+    return min(_cover(d), _cover(-(d + width)))
+
+
+def _seg_dist(x, y, ax, ay, bx, by) -> float:
+    """点到线段的距离（端点自带圆头，勾的转角不用另画）。"""
+    dx, dy = bx - ax, by - ay
+    L = dx * dx + dy * dy
+    t = 0.0 if L <= 1e-9 else max(0.0, min(1.0,
+                                         ((x - ax) * dx + (y - ay) * dy) / L))
+    return math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+
+
+def _over(dst, cov: float, rgb):
+    """把一层颜色按覆盖率压到已有像素上（source-over）。"""
+    if cov <= 0.0:
+        return dst
+    a1 = min(1.0, cov)
+    a0 = dst[3] / 255.0
+    a = a1 + a0 * (1.0 - a1)
+    if a <= 0.0:
+        return (0, 0, 0, 0)
+    out = []
+    for i in range(3):
+        v = (rgb[i] * a1 + dst[i] * a0 * (1.0 - a1)) / a
+        out.append(min(255, int(round(v))))
+    out.append(min(255, int(round(a * 255))))
+    return tuple(out)
+
+
+def _control_rgba(size, kind, checked, fill, ring_off, accent, mark):
+    """逐像素合成勾选框 / 单选圈：表面 + 描边 +（勾 / 内点）。"""
+    s = float(size)
+    mid = s / 2.0
+    corner = s * 0.22                       # 勾选框圆角
+    ring_w = max(1.5, s * 0.075)            # 描边宽：20pt 上约 1.5px
+    mark_w = max(2.0, s * 0.105)            # 勾的笔宽
+    dot_r = s * 0.215                       # 单选内点
+    ring_r = mid - ring_w / 2.0             # 圆圈描边的中心线
+    ax, ay = s * 0.27, s * 0.53             # 勾：起笔 → 拐点 → 收笔
+    bx, by = s * 0.44, s * 0.70
+    cx, cy = s * 0.74, s * 0.30
+    ring = accent if checked else ring_off
+    out = bytearray()
+    for y in range(int(s)):
+        py = y + 0.5
+        for x in range(int(s)):
+            px_ = x + 0.5
+            if kind == "check":
+                gx = abs(px_ - mid) - (mid - corner)
+                gy = abs(py - mid) - (mid - corner)
+                d = _sdf(gx, gy, corner)
+            else:
+                d = math.hypot(px_ - mid, py - mid) - ring_r
+            shape = _cover(d)
+            # 勾选框选中时整块是强调色底，勾是 accent_fg（深色主题里 accent
+            # 本来就浅，白勾只有 2.6:1，等于看不见）
+            base = accent if (checked and kind == "check") else fill
+            col = _over((0, 0, 0, 0), shape, base)
+            # 勾选框选中时描边与表面同色（等于没画），只有未选态需要描边
+            if not (checked and kind == "check"):
+                col = _over(col, min(shape, _band(d, ring_w)), ring)
+            if checked and kind == "check":
+                # 两段笔画取**并集**（max）：取 min 只留下拐点那个点，
+                # 勾会缩成一个小墨点
+                stroke = max(_cover(_seg_dist(px_, py, ax, ay, bx, by)
+                                    - mark_w / 2),
+                             _cover(_seg_dist(px_, py, bx, by, cx, cy)
+                                    - mark_w / 2))
+                col = _over(col, min(shape, stroke), mark)
+            if checked and kind == "radio":
+                col = _over(col, _cover(math.hypot(px_ - mid, py - mid)
+                                        - dot_r), accent)
+            out += bytes(col)
+    return bytes(out)
+
+
+def control_photo(master, size, kind, checked, c: dict):
+    """勾选框 / 单选圈的抗锯齿图（kind: "check" / "radio"）。
+
+    同尺寸同色的图全项目共用一张：设置页六个单选、两个复选框只渲染 4 张。
+    返回 None 表示当前解释器建不出 PhotoImage（调用方退回矢量画法）。
+    """
+    size = max(8, int(size))
+    fill = c.get("panel_bg") or c.get("card") or "#ffffff"
+    ring_off = c.get("control_border") or c.get("border") or "#888888"
+    accent = c.get("accent") or "#1f47c9"
+    mark = c.get("accent_fg") or "#ffffff"
+    key = (master.tk.interpaddr(), size, kind, bool(checked),
+           fill, ring_off, accent, mark)
+    hit = _controls.get(key)
+    if hit is not None:
+        return hit
+    rgba = _control_rgba(size, kind, bool(checked), _rgb(fill),
+                         _rgb(ring_off), _rgb(accent), _rgb(mark))
+    try:
+        hit = tk.PhotoImage(master=master,
+                            data=base64.b64encode(
+                                png_from_rgba(rgba, size, size)).decode("ascii"))
+    except tk.TclError:
+        return None
+    _controls[key] = hit
+    return hit
+
+
 # ---------------------------------------------------------------- 阴影层（磁贴用）
 class Shadow(tk.Label):
     """挂在控件背后的一层纯阴影。

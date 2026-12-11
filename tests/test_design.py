@@ -134,6 +134,18 @@ class ContrastTest(unittest.TestCase):
             self.assertGreaterEqual(round(r, 2), 1.15,
                                     "%s: card/canvas = %.2f" % (name, r))
 
+    def test_control_border_is_visible(self):
+        """勾选框 / 单选圈的描边必须能从画布上认出来（≥3:1）。
+
+        border 那一档（浅 1.32 / 深 1.65:1）是给卡片用的发丝线，拿去画
+        20pt 的小图形等于没画——屏幕上只剩一团糊影，这就是 v1.18.10 之前
+        「勾选框很糊」的根因之一。
+        """
+        for name, c in THEMES.items():
+            r = contrast(c["control_border"], c["canvas"])
+            self.assertGreaterEqual(round(r, 2), 3.0,
+                                    "%s: control_border/canvas = %.2f" % (name, r))
+
     def test_progress_bar_track_is_visible(self):
         """进度条直接画在画布上：底槽必须能从画布上认出来，填充与底槽要分得开。"""
         for name, c in THEMES.items():
