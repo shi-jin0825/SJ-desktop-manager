@@ -299,6 +299,8 @@ class ModernButton(tk.Canvas):
         self._pressed = False
         self._enabled = True
         self._img = None        # 胶囊位图（持有引用，防止被回收）
+        self._focus_ring = False   # 是否画焦点环（只给键盘进来的焦点画）
+        self._click_ts = 0.0    # 最近一次鼠标按下，用来区分「鼠标焦点」和「键盘焦点」
 
         f = tkfont.Font(font=self.font)
         tw = f.measure(text) if text else 0
@@ -307,13 +309,17 @@ class ModernButton(tk.Canvas):
         self.H = int(height)
         super().__init__(master, width=self.W, height=self.H,
                          bg=self.bg, highlightthickness=0, bd=0,
-                         cursor="hand2")
+                         cursor="hand2", takefocus=1)
         self._paint()
         self.bind("<Enter>", lambda e: self._set_hover(True))
         self.bind("<Leave>", lambda e: (self._set_hover(False),
                                         self._set_pressed(False)))
-        self.bind("<ButtonPress-1>", lambda e: self._set_pressed(True))
+        self.bind("<ButtonPress-1>", self._on_press)
         self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<FocusIn>", lambda e: self._set_focus_ring(True))
+        self.bind("<FocusOut>", lambda e: self._set_focus_ring(False))
+        for seq in ("<space>", "<Return>"):
+            self.bind(seq, self._on_key_activate)
 
     # ---- 状态 ----
     def _set_hover(self, on):
@@ -326,11 +332,57 @@ class ModernButton(tk.Canvas):
             self._pressed = on
             self._paint()
 
+    def _set_focus_ring(self, on):
+        """焦点环只在「键盘走进来」时出现。
+
+        鼠标点按钮也会让 Canvas 拿到焦点（这样按 Tab 能从这里接着走），
+        但那时画一圈框会像是按钮被选中了。所以按下鼠标的 0.4 秒内不画，
+        过了这道门槛（Tab / Shift+Tab 进来）才画。
+        """
+        ring = bool(on) and (time.monotonic() - self._click_ts) > 0.4
+        if ring != self._focus_ring:
+            self._focus_ring = ring
+            self._paint()
+
+    def _on_press(self, e=None):
+        self._click_ts = time.monotonic()
+        self._set_pressed(True)
+        try:
+            self.focus_set()        # 点了谁，Tab 就从谁往后走
+        except tk.TclError:
+            pass
+
     def _on_release(self, e=None):
         self._pressed = False
         self._paint()
         if self._enabled and self.command is not None:
             self.command()
+
+    def _on_key_activate(self, e=None):
+        """空格 / 回车：键盘触发一次「按下」。
+
+        命令立即执行（键盘用户不该等 90ms 才看见反应），按下态延后复位，
+        让那一下按压色留得够长、看得见。command 可能把整个页面销毁
+        （删除 / 清理），所以复位前先确认控件还活着。
+        """
+        if not self._enabled:
+            return "break"
+        self._pressed = True
+        self._paint()
+        # 先排队再执行：command 可能把整个页面销毁（删除 / 清理），
+        # 那样 self 已经没了，之后再 self.after() 会抛 TclError。
+        self.after(90, self._release_later)
+        if self.command is not None:
+            self.command()
+        return "break"
+
+    def _release_later(self):
+        self._pressed = False
+        try:
+            if self.winfo_exists():
+                self._paint()
+        except tk.TclError:
+            pass
 
     def set_text(self, text: str):
         self.text = text
@@ -353,7 +405,11 @@ class ModernButton(tk.Canvas):
 
     def set_enabled(self, on: bool):
         self._enabled = bool(on)
-        self.config(cursor="hand2" if on else "arrow")
+        # 禁用的按钮不该被 Tab 停在上面：停得住却按不动是最迷惑的状态
+        self.config(cursor="hand2" if on else "arrow",
+                    takefocus=1 if on else 0)
+        if not on:
+            self._focus_ring = False
         self._paint()
 
     # ---- 绘制 ----
@@ -410,6 +466,17 @@ class ModernButton(tk.Canvas):
             border = mix(border, "#000000", 0.12)
         return top or "#cccccc", bot or "#999999", fg, border or "#999999"
 
+    def _ring_color(self):
+        """焦点环的颜色。焦点不是语义状态，统一用强调色表态。
+
+        主操作按钮的底本身就是强调色渐变，同一支 accent 画上去等于没画，
+        所以那里取反色（accent_fg），深浅两套主题下都压得住。
+        """
+        c = self.c
+        if self.primary:
+            return c.get("accent_fg", "#ffffff")
+        return c.get("accent", "#4b6bfb")
+
     def _paint(self):
         self.delete("all")
         w, h = int(self.W), int(self.H)
@@ -419,7 +486,8 @@ class ModernButton(tk.Canvas):
             top = bot = mix(top, fade, 0.55)
             border = mix(border, fade, 0.55)
             fg = mix(fg, fade, 0.55)
-        self._img = self._capsule(w, h, top, bot, border, self._img)
+        ring = self._ring_color() if (self._focus_ring and self._enabled) else None
+        self._img = self._capsule(w, h, top, bot, border, self._img, ring=ring)
         self.create_image(0, 0, image=self._img, anchor="nw")
 
         x = self.padx
@@ -446,7 +514,7 @@ class ModernButton(tk.Canvas):
             dx = 0.0
         return math.sqrt(dx * dx + (py - cy) * (py - cy))
 
-    def _capsule(self, w, h, top, bot, border, img=None):
+    def _capsule(self, w, h, top, bot, border, img=None, ring=None):
         """把「圆角胶囊 + 垂直渐变」渲染成一张 PhotoImage。
 
         早先的写法是逐行 create_line 再用 create_oval 描边，结果两端各露出
@@ -454,6 +522,10 @@ class ModernButton(tk.Canvas):
         这里改成自己算每个像素被胶囊覆盖的比例：内部直接填渐变色，边缘用
         4×4 超采样跟背景混合，最外 1px 再淡淡压一点描边色 —— 胶囊天然是
         两端半圆，不需要（也不会）出现任何圆形边框。
+
+        ring 给了颜色就在胶囊内侧再画一圈焦点环。环画在轮廓里面而不是外面：
+        画布尺寸正好等于胶囊，往外扩会被裁掉；内缩一圈还能保证按钮尺寸
+        不变，聚焦时不会因为多一圈框把周围控件挤动。
         """
         r = min(h, w) / 2.0
         cy = h / 2.0
@@ -465,6 +537,12 @@ class ModernButton(tk.Canvas):
         step = 1.0 / ss
         total = ss * ss
         half = 0.5 * math.sqrt(2.0)      # 像素中心到角点的距离，用于快速判定
+        ring_rgb = hex_rgb(ring) if ring else None
+        ring_w, ring_gap = px(1.6), px(3.0)
+        r_out = r - ring_gap              # 环外沿
+        r_in = r_out - ring_w             # 环内沿
+        if ring_rgb is not None and r_in <= 1.0:
+            ring_rgb = None               # 按钮太矮，环放不下就别画了
         if img is None or img.width() != w or img.height() != h:
             # master 显式给 self：不带 master 时挂默认根，多 Tk 实例
             # （单测/子窗口）下默认根可能不是本控件所在解释器，
@@ -481,17 +559,22 @@ class ModernButton(tk.Canvas):
             solid = "#%02x%02x%02x" % (int(fr + 0.5), int(fgc + 0.5),
                                        int(fb + 0.5))
             cells = []
+            dy = abs(y + 0.5 - cy)
             for x in range(w):
-                # 中部矩形区：整块实心，直接填渐变色
+                # 中部矩形区：离上下轮廓还有描边宽以上的距离时才整块实心。
+                # 以前这里无条件填实心，等于把中段上下边缘的描边和焦点环
+                # 一并跳过了——环会断成左右两段弧。
                 if r <= x and x + 1 <= w - r:
-                    cells.append(solid)
-                    continue
+                    if dy <= r - bw and not (ring_rgb is not None
+                                             and r_in <= dy <= r_out):
+                        cells.append(solid)
+                        continue
                 # 明显在胶囊外：保持画布底色
                 if self._dist(x + 0.5, y + 0.5, w, r, cy) - half > r:
                     cells.append(bg_hex)
                     continue
                 # 边缘：超采样算覆盖率，最外一圈掺入描边色
-                cov = edge = 0
+                cov = edge = ringc = 0
                 for j in range(ss):
                     py = y + (j + 0.5) * step
                     for i in range(ss):
@@ -501,6 +584,8 @@ class ModernButton(tk.Canvas):
                         cov += 1
                         if d > r - bw:
                             edge += 1
+                        elif ring_rgb is not None and r_in <= d <= r_out:
+                            ringc += 1
                 if not cov:
                     cells.append(bg_hex)
                     continue
@@ -510,6 +595,11 @@ class ModernButton(tk.Canvas):
                     cr = fr + (bd[0] - fr) * k
                     cg = fgc + (bd[1] - fgc) * k
                     cb = fb + (bd[2] - fb) * k
+                elif ringc:
+                    k = ringc / float(cov)
+                    cr = fr + (ring_rgb[0] - fr) * k
+                    cg = fgc + (ring_rgb[1] - fgc) * k
+                    cb = fb + (ring_rgb[2] - fb) * k
                 else:
                     cr, cg, cb = fr, fgc, fb
                 cells.append("#%02x%02x%02x"

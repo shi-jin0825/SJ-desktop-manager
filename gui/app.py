@@ -495,12 +495,16 @@ class App(tk.Tk):
         self._nav_buttons()
 
     def _build_user_block(self):
-        """顶部品牌区：墨墨头像 + 软件全名 + 版本 / 当前用户 / 已归类数。
+        """顶部品牌区：墨墨头像 + 软件全名 + 版本 / 当前用户。
 
         软件名是第一眼的品牌信息，以前侧栏只有头像和用户名，名字压根没
-        露出来。现在头像在左、文字列在右：名字一行（完整显示）、版本和
-        用户信息两行小字。三行文字全部走 fit_label，栏宽不够时按像素截断
-        加省略号，不会出现半个字。
+        露出来。现在头像在左、文字列在右：名字一行（完整显示），版本和
+        用户信息一行小字。文字走 fit_label，栏宽不够时按像素截断加省略号，
+        不会出现半个字。
+
+        这里只放「这是什么软件、当前是谁」——归类数以前也挂在这一列，
+        但它既不是身份信息、又不随页面变化，和统计页的顶栏副标题同屏重复，
+        还只在侧栏展开时才存在。数字现在只在有归属的页面里出现。
         """
         c = self.C
         box = tk.Frame(self.sidebar, bg=c["sidebar_bg"])
@@ -525,49 +529,14 @@ class App(tk.Tk):
         texts = tk.Frame(box, bg=c["sidebar_bg"])
         texts.pack(side="left", fill="x", expand=True)
         user = os.environ.get("USERNAME") or os.environ.get("USER") or "本机用户"
-        # 已归类数走 category_counts（与首页磁贴/分类弹窗一致），初始先按
-        # 配置字典条目数兜底，首页扫描完成后由 refresh_sidebar_count 回写
-        # 真正能对应到桌面项目的归类数，避免「侧栏 9 项 vs 首页 0 项」打架。
-        done = self._count_assigned_fallback()
-        self._user_done_label = None
         for text, color_key, size, weight in (
                 (APP_TITLE, "text", FS["sm"], "bold"),
-                (f"{APP_VERSION} · {user}", "sidebar_muted", FS["xs"], "normal"),
-                (f"已归类 {done} 项", "sidebar_muted", FS["xs"], "normal")):
+                (f"{APP_VERSION} · {user}", "sidebar_muted", FS["xs"], "normal")):
             lab = tk.Label(texts, text=text, bg=c["sidebar_bg"], fg=c[color_key],
                            font=font(size, weight), anchor="w")
             lab.pack(fill="x", expand=True)
             fit_label(lab, text, pad=TEXT_PAD)
-            if self._user_done_label is None and text.startswith("已归类"):
-                self._user_done_label = lab
 
-    def _count_assigned_fallback(self):
-        """侧栏初始的已归类数兜底：先按配置字典条目数（扫描前用）。"""
-        return len(self.config_mgr.data.get("assignments", {}))
-
-    def refresh_sidebar_count(self, items):
-        """首页扫描完成后回写侧栏「已归类 N 项」，与首页磁贴一致。
-
-        分类计数唯一事实来源是 ConfigManager.category_counts（基于扫描
-        结果的 get_category 解析），侧栏不能再用 len(assignments) 原值——
-        否则路径对不上时侧栏照旧显示、首页却归 0，自相矛盾。
-        """
-        if getattr(self, "_user_done_label", None) is None:
-            return
-        try:
-            alive = bool(self._user_done_label.winfo_exists())
-        except tk.TclError:
-            alive = False
-        if not alive:
-            # 换主题时整个外壳连侧栏一起重建，而页面里排队中的 relayout
-            # 回调可能在「旧标签已销毁、新标签还没挂上」的空隙里跑到这里，
-            # 直接 .config() 会抛 invalid command name。丢掉旧引用即可。
-            self._user_done_label = None
-            return
-        done = sum(self.config_mgr.category_counts(items).values())
-        text = f"已归类 {done} 项"
-        self._user_done_label.config(text=text)
-        fit_label(self._user_done_label, text, pad=TEXT_PAD)
 
     # ---------------- 全局搜索 ----------------
     def _build_search(self):

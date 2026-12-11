@@ -114,6 +114,103 @@ class CapsuleButtonTest(unittest.TestCase):
             b.destroy()
 
 
+@require_tk
+class ButtonKeyboardTest(unittest.TestCase):
+    """胶囊按钮的键盘路径：进 Tab 链、焦点环只给键盘画、空格能按。
+
+    以前 Canvas 的 takefocus 是空的，Tab 遍历直接跳过所有主操作按钮——
+    全站「刷新 / 召唤宠物 / 开始番茄钟 / 删除」都只能用鼠标点。
+    """
+
+    def _btn(self, **kw):
+        from gui.widgets import ModernButton
+        from gui.theme import get_theme
+        root = _root()
+        c = get_theme("light")
+        btn = ModernButton(root, text="召唤宠物", c=c, **kw)
+        btn.update_idletasks()
+        return btn, c
+
+    @staticmethod
+    def _ring_point(btn, where="left"):
+        """环带中心上的一个像素（几何与 _capsule 里的 ring 计算一致）。"""
+        from gui.tokens import px
+        h, w = int(btn.H), int(btn.W)
+        r = min(h, w) / 2.0
+        cy = h / 2.0
+        d = r - px(3.0) - px(1.6) / 2.0
+        if where == "left":
+            return int(r - d), int(cy)
+        if where == "top":
+            return int(w // 2), int(cy - d)
+        return int(w - r + d), int(cy)
+
+    def test_button_enters_tab_order(self):
+        btn, _ = self._btn()
+        self.assertEqual(str(btn.cget("takefocus")), "1")
+        btn.destroy()
+
+    def test_disabled_button_leaves_tab_order(self):
+        btn, _ = self._btn()
+        btn.set_enabled(False)
+        self.assertEqual(str(btn.cget("takefocus")), "0")
+        btn.destroy()
+
+    def test_focus_ring_skipped_for_mouse_focus(self):
+        btn, _ = self._btn(primary=True)
+        import time
+        btn._click_ts = time.monotonic()      # 刚点过 = 鼠标焦点
+        btn._set_focus_ring(True)
+        self.assertFalse(btn._focus_ring)
+        btn._click_ts = 0.0                   # Tab 进来 = 键盘焦点
+        btn._set_focus_ring(True)
+        self.assertTrue(btn._focus_ring)
+        btn._set_focus_ring(False)
+        self.assertFalse(btn._focus_ring)
+        btn.destroy()
+
+    def test_focus_ring_is_drawn_all_round(self):
+        """环必须绕一圈，不能只在两端画出两段断弧；大按钮和小按钮都要有。"""
+        from gui.widgets import hex_rgb
+        from gui.tokens import BTN_H_LG, BTN_H_SM
+        for height in (BTN_H_LG, BTN_H_SM):
+            btn, c = self._btn(primary=True, height=height)
+            ring = hex_rgb(c["accent_fg"])
+            pts = [self._ring_point(btn, w) for w in ("left", "top", "right")]
+            before = [btn._img.get(x, y) for x, y in pts]
+            btn._focus_ring = True
+            btn._paint()
+            after = [btn._img.get(x, y) for x, y in pts]
+            for p0, p1 in zip(before, after):
+                self.assertNotEqual(p0, p1)
+                d0 = sum(abs(a - b) for a, b in zip(p0, ring))
+                d1 = sum(abs(a - b) for a, b in zip(p1, ring))
+                self.assertLess(d1, d0)
+            btn.destroy()
+
+    def test_key_activation(self):
+        fired = []
+        btn, _ = self._btn()
+        btn.set_command(lambda: fired.append(1))
+        self.assertTrue(btn.bind("<space>"))
+        self.assertTrue(btn.bind("<Return>"))
+        btn._on_key_activate()
+        self.assertEqual(len(fired), 1)
+        self.assertTrue(btn._pressed)          # 按下态先留着给一眼反馈
+        btn._release_later()
+        self.assertFalse(btn._pressed)
+        btn.destroy()
+
+    def test_disabled_ignores_key(self):
+        fired = []
+        btn, _ = self._btn()
+        btn.set_command(lambda: fired.append(1))
+        btn.set_enabled(False)
+        btn._on_key_activate()
+        self.assertEqual(fired, [])
+        btn.destroy()
+
+
 class NameLineTest(unittest.TestCase):
     """分类卡那行项目名摘要：整名优先，只允许一处省略号。
 

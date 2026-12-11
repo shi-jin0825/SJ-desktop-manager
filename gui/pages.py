@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.11"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.12"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -932,10 +932,6 @@ class DesktopPage(BasePage):
             suffix = (f" · ⚠ {unresolved} 项待重新关联" if unresolved else "")
             self.app.update_topbar(f"共 {len(self.items)} 项" + suffix,
                                    source=self)
-            # 回写侧栏「已归类 N 项」，与首页磁贴、分类弹窗保持一致
-            refresh_sidebar = getattr(self.app, "refresh_sidebar_count", None)
-            if refresh_sidebar is not None:
-                refresh_sidebar(self.items)
 
     def open_first(self):
         """回车：打开搜索结果里的第一个（分类窗口 / 直接启动）。"""
