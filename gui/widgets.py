@@ -343,6 +343,14 @@ class ModernButton(tk.Canvas):
     def set_command(self, command):
         self.command = command
 
+    def set_primary(self, on: bool):
+        """切换强调色胶囊。只重涂不改尺寸，用于状态就地翻转（避免整页重建）。"""
+        on = bool(on)
+        if on == self.primary:
+            return
+        self.primary = on
+        self._paint()
+
     def set_enabled(self, on: bool):
         self._enabled = bool(on)
         self.config(cursor="hand2" if on else "arrow")

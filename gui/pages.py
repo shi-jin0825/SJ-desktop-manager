@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.10"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.11"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2996,7 +2996,7 @@ class SettingsPage(BasePage):
         cell = self._setting("宠物")
         pet_text = "收起宠物" if self.app.pet_active() else "召唤宠物"
         self._pet_btn = ModernButton(
-            cell, text=pet_text, command=lambda: self._pet(self._pet_btn),
+            cell, text=pet_text, command=self._pet,
             c=c, icon="pet", primary=not self.app.pet_active())
         self._pet_btn.pack(side="left")
 
@@ -3276,11 +3276,24 @@ class SettingsPage(BasePage):
         if page is not None:
             page.refresh(rescan=False)
 
-    def _pet(self, btn=None):
+    def sync_pet(self):
+        """桌宠开关变了就地同步这颗按钮。
+
+        以前走 _show_page(force=True) 整页重建，页面会先塌一下再撑回来、
+        滚动位置和焦点也一并丢掉——看起来就是「抽一下」。这里只改文案和
+        强调色，其余控件原地不动。
+        """
+        btn = getattr(self, "_pet_btn", None)
+        if btn is None:
+            return
+        active = self.app.pet_active()
+        btn.set_text("收起宠物" if active else "召唤宠物")
+        btn.set_primary(not active)
+
+    def _pet(self):
         """召唤 / 收起桌宠，并把按钮文字同步过来。"""
         self.app._toggle_pet()
-        if btn is not None:
-            btn.set_text("收起宠物" if self.app.pet_active() else "召唤宠物")
+        self.sync_pet()
 
 
 PAGES = (DesktopPage, CategoriesPage, StatsPage,

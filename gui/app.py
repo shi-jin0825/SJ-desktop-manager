@@ -1022,7 +1022,14 @@ class App(tk.Tk):
         if not getattr(self, "_quitting", False):
             self.config_mgr.set_setting("pet_visible", False)
         if self.current_key == "settings":
-            self._show_page("settings", force=True)   # 按钮文字要重算
+            # 只同步那颗按钮：整页重建会塌一下再撑回来，观感就是页面抽动
+            page = getattr(self, "_pages", {}).get("settings")
+            sync = getattr(page, "sync_pet", None)
+            if sync is not None:
+                try:
+                    sync()
+                except tk.TclError:
+                    pass
 
     # ---------------- 番茄钟 ----------------
     POMO_MIN, POMO_MAX = 1, 600        # 允许自定义的范围（分钟）
