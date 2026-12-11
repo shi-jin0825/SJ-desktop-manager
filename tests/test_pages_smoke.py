@@ -277,6 +277,50 @@ class PageSmokeTest(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_category_window_paints_once(self):
+        """分类窗口首帧就按真实宽度排好，不能先挤 8 列再「啪」地跳成 5 列。
+
+        从首页点开分类磁贴时看到的那一下抽动，就是「先按基准 8 列画一遍、
+        等 <Configure> 到了再重排」：第一眼是名字被截成四个字的密排，
+        半秒后才跳成正常间距。这里盯住两件事：首帧的列数 / 卡片宽必须等于
+        按窗口内宽算出来的值，且首帧之后不许再排一次重排。
+        """
+        from gui.pages import CategoryWindow
+        from gui.tokens import SP, px
+
+        app = self._app()
+        win = None
+        renders = []
+        original = CategoryWindow._render
+
+        def spy(self):
+            renders.append((self.frame.winfo_width(), self.cols, self.tile_w))
+            return original(self)
+
+        CategoryWindow._render = spy
+        try:
+            win = CategoryWindow(app, "冒烟分类", [], self.cfg,
+                                 on_change=None, theme=app.C)
+            for _ in range(8):
+                app.update_idletasks()
+                app.update()
+            want_cols, want_w = CategoryWindow._plan(
+                max(1, px(560) - 2 * SP["md"]))
+            self.assertEqual((win.cols, win.tile_w), (want_cols, want_w),
+                             "首帧没有按窗口真实内宽排版：%r" % (renders,))
+            self.assertIsNone(win._relayout_job,
+                              "首帧之后还排着重排任务，会再抽一下")
+            self.assertEqual(len(renders), 1,
+                             "首帧到稳定之间重画了 %d 次：%r"
+                             % (len(renders), renders))
+        finally:
+            CategoryWindow._render = original
+            for obj in (win, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
     def test_stats_empty_skips_distribution(self):
         """空桌面：概览卡说过「没有可统计的项目」就够了，不再摆两张 0% 的表。"""
         import gui.pages as pages_mod

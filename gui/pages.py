@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.8"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.9"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -146,10 +146,16 @@ class CategoryWindow(tk.Toplevel):
                 mw, mh = master.winfo_width(), master.winfo_height()
         except tk.TclError:
             pass
-        center_window(self,
-                      max(px(560), min(px(1100), int(mw * 0.72) if mw else px(560))),
-                      max(px(400), min(px(820), int(mh * 0.78) if mh else px(400))),
-                      master)
+        win_w = max(px(560), min(px(1100),
+                                  int(mw * 0.72) if mw else px(560)))
+        win_h = max(px(400), min(px(820),
+                                  int(mh * 0.78) if mh else px(400)))
+        # 先把列数 / 卡片尺寸按这个窗口的**真实内宽**算好，再画第一遍。
+        # 按基准 8 列先画、等 Configure 到了再重排，看到的是内容先挤成 8 列
+        # （名字只剩四个字）再「啪」地跳成 5 列——从首页点开分类磁贴时那一下
+        # 抽动就是这个。内宽 = 窗口宽 - 两侧 padx（frame 的 pack padx）。
+        self._plan_for(max(1, win_w - 2 * SP["md"]))
+        center_window(self, win_w, win_h, master)
 
         self.head = tk.Label(self, text="", font=font(FS["lg"], "bold"),
                              bg=c["dialog_bg"], fg=c["text"])
@@ -158,6 +164,12 @@ class CategoryWindow(tk.Toplevel):
         self.frame.pack(fill="both", expand=True, padx=SP["md"], pady=SP["xs"])
         self.frame.bind("<Configure>", self._on_resize)
         self._render()
+
+    def _plan_for(self, width):
+        """按内容区宽度定列数与卡片尺寸：首帧和后续 resize 走同一条路。"""
+        cols, tile_w = self._plan(width)
+        self.cols, self.tile_w = cols, tile_w
+        self.tile_h = int(round(CAT_TILE_H * tile_w / float(CAT_TILE_W)))
 
     def _on_resize(self, event=None):
         """分类窗口被拉大：内容跟着重排（列数 + 卡片尺寸），不再固定 8 列。"""
@@ -168,8 +180,7 @@ class CategoryWindow(tk.Toplevel):
         cols, tile_w = self._plan(w)
         if cols == self.cols and tile_w == self.tile_w:
             return
-        self.cols, self.tile_w = cols, tile_w
-        self.tile_h = int(round(CAT_TILE_H * tile_w / float(CAT_TILE_W)))
+        self._plan_for(w)
         if self._relayout_job is not None:
             self.after_cancel(self._relayout_job)
         self._relayout_job = self.after(150, self._do_relayout)
