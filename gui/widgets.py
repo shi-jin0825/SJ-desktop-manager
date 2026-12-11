@@ -168,6 +168,72 @@ def fit_label(label, text: str, pad: int = 0):
     return label
 
 
+def name_line(names, fnt, max_w: int, more="等 %d 项", empty="（空分类）") -> str:
+    """把一串项目名压成一行摘要：整名优先，放不下的折成「等 N 项」。
+
+    以前是三层截断叠在一起：每个名字先被 short_name 按字数砍到 10 个字符，
+    拼起来再交给 wraplength 折行，折行后的第二行又被卡片高度裁掉。于是
+    一行里出现两三个省略号，读的人既不知道是哪几个项目，也不知道总共几个。
+
+    这里只做一次决策：能整名放几个就放几个，剩下的用一句「等 N 项」收尾。
+    全行最多一处省略号——而且只在连一个名字都放不下时才会出现。
+    """
+    names = [n for n in names if n]
+    if not names:
+        return empty
+    total = len(names)
+    # 贪心装填：按顺序往里塞整名，塞不下就跳过这个名字继续试后面的短名。
+    # 严格取前缀的话，第 2 个名字恰好是「legacy-v1.12.3-local-fixes.patch」
+    # 这种超长串时，就只能显示 1 个名字、白扔半行宽度；跳过去能把后面几个
+    # 短名补上。无论显示几个，「等 N 项」始终等于没显示出来的数量。
+    shown, line = [], ""
+    for name in names:
+        cand = shown + [name]
+        rest = total - len(cand)
+        text = "、".join(cand) + ((" " + more % rest) if rest else "")
+        if fnt.measure(text) <= max_w:
+            shown, line = cand, text
+    if line:
+        return line
+    # 一个整名都放不下：先给「等 N 项」留出位置，剩下的宽度才拿来截第一个名字
+    # （直接截整串会把结尾的计数砍掉，变成「Ad…」——那正是这次要消灭的观感）
+    tail = (" " + more % total) if total > 1 else ""
+    room = max_w - fnt.measure(tail)
+    if room <= 0:
+        return fit_text(tail.strip() or "…", fnt, max_w)
+    head = fit_text("、".join(names), fnt, room)
+    return head + tail if head else fit_text(tail.strip(), fnt, max_w)
+
+
+def fit_name_line(label, names, pad: int = 0):
+    """让「项目名摘要」那行跟着标签实际宽度重排（整名优先，只截一次）。
+
+    摘要文字定下来之前不能折行：wraplength 会先折、折完再被容器裁，
+    那正是三层截断的来源。这里保持单行，宽度不够就用「等 N 项」收口。
+    """
+    def apply(width=None):
+        try:
+            w = (width if width is not None else label.winfo_width()) - pad
+        except tk.TclError:
+            return
+        if w <= 4:                         # 还没布局出来，等下一次 Configure
+            return
+        if getattr(label, "_names_w", None) == w:
+            return
+        label._names_w = w
+        try:
+            fnt = tkfont.Font(font=label.cget("font"))
+        except Exception:
+            return
+        s = name_line(names, fnt, w)
+        if s != label.cget("text"):
+            label.configure(text=s)
+
+    label.bind("<Configure>", lambda e: apply(e.width))
+    label.after_idle(apply)
+    return label
+
+
 def center_window(win, w: int, h: int, parent=None) -> None:
     """把窗口放到父窗口（没有父窗口则屏幕）正中央，并保证不超出屏幕。
 

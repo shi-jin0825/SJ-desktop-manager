@@ -114,6 +114,67 @@ class CapsuleButtonTest(unittest.TestCase):
             b.destroy()
 
 
+class NameLineTest(unittest.TestCase):
+    """分类卡那行项目名摘要：整名优先，只允许一处省略号。
+
+    旧实现是「每个名字先按字数砍到 10 字符 → 拼起来 → wraplength 折行 →
+    折出来的行被卡片裁」，一行能出现三个省略号，既看不出是哪些项目，
+    也数不清一共几个。这个用例锁住新的单次截断语义。
+    """
+
+    @staticmethod
+    def _font(per=8):
+        class _F:
+            def measure(self, s):
+                return len(s) * per
+        return _F()
+
+    def _line(self, names, max_w, per=8):
+        from gui.widgets import name_line
+        return name_line(names, self._font(per), max_w)
+
+    def test_all_names_fit_keeps_every_name(self):
+        names = ["微信", "QQ", "钉钉"]
+        out = self._line(names, 999)
+        self.assertEqual(out, "微信、QQ、钉钉")
+        self.assertNotIn("…", out)
+        self.assertNotIn("等", out)
+
+    def test_overflow_folds_into_count(self):
+        names = ["微信", "QQ", "钉钉", "飞书", "Steam"]
+        out = self._line(names, 100)         # 只放得下两个整名
+        self.assertEqual(out, "微信、QQ 等 3 项")
+
+    def test_long_name_is_skipped_not_truncated(self):
+        """第 2 个名字超长时跳过去装后面的短名，而不是只显示 1 个白扔半行。"""
+        names = ["Adobe Acrobat", "legacy-v1.12.3-local-fixes.patch",
+                 "OBS Studio", "Steam"]
+        out = self._line(names, 300)          # 8px/字符 ≈ 37 个字符
+        self.assertIn("OBS Studio", out, "长名字把后面的整名全挤掉了：%r" % (out,))
+        self.assertNotIn("legacy-v1", out, "把长名字截一段贴进行里了：%r" % (out,))
+        self.assertEqual(out.count("…"), 0)
+        head, sep, tail = out.partition(" 等 ")
+        shown = [x for x in head.split("、") if x]
+        self.assertTrue(all(n in names for n in shown), out)
+        if sep:
+            self.assertEqual(len(shown) + int(tail.split(" 项")[0]), len(names),
+                             "显示数量 + 等 N 项 ≠ 总数：%r" % (out,))
+
+    def test_at_most_one_ellipsis(self):
+        """连一个名字都放不下时也只截那一个，且绝不吞掉「等 N 项」。"""
+        names = ["Adobe Acrobat Reader", "legacy-v1.0", "OBS Studio"]
+        narrow = self._line(names, 24)
+        self.assertEqual(narrow.count("…"), 1)
+        self.assertIn("等", narrow)
+        wide = self._line(names, 200)        # 一个半名字的宽度
+        self.assertLessEqual(wide.count("…"), 1)
+        self.assertNotIn("Ado…", wide, "又回到按名字逐个截断了：%r" % (wide,))
+
+    def test_empty_category(self):
+        self.assertEqual(self._line([], 100), "（空分类）")
+        self.assertEqual(self._line(["", ""], 100), "（空分类）")
+
+
 @require_tk
 class TileScaleTest(unittest.TestCase):
     """首页磁贴随窗口放大：尺寸单调变大、列数合理、不超出网格宽度。

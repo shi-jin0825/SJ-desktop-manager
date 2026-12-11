@@ -22,9 +22,9 @@ from gui.theme import (DEFAULT_THEME, THEMES, THEME_NAMES, get_theme, style_menu
 from gui.fonts import font
 from gui.tokens import (BAR_H, BTN_H_SM, FS, ICON_SLOT, ICON_SLOT_R, RADIUS,
                         SP, TILE_FONT, px)
-from gui.widgets import (open_target, make_photo, rounded_rect, short_name,
-                         center_window, dialog_header, fit_text, hline,
-                         stat_bar, shrink, ModernButton, hover_card,
+from gui.widgets import (open_target, make_photo, rounded_rect,
+                         center_window, dialog_header, fit_text, fit_name_line,
+                         hline, stat_bar, shrink, ModernButton, hover_card,
                          RoundedCheck, RoundedRadio, RoundedEntry, ScrolledFrame)
 
 # ---- 磁贴尺寸（基准值；网格变宽时整体按倍率放大） ----
@@ -79,7 +79,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.4"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.5"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -1062,7 +1062,7 @@ class DesktopPage(BasePage):
     def _fit_tile_name(self, name, fnt=None):
         """磁贴名字按磁贴实际像素宽度截断（超长加省略号）。
 
-        short_name() 按字数截到 12：英文 12 个字符还很窄，可窗口宽、磁贴
+        按字数截（12 个字）时：英文 12 个字符还很窄，可窗口宽、磁贴
         被压小时 6 个汉字都放不下——名字比磁贴宽就被按钮硬裁掉两头。
         这里跟着 self.tile_w 走，磁贴多宽名字就截到多宽。
         """
@@ -1394,17 +1394,17 @@ class CategoriesPage(BasePage):
         mid.pack(side="left", fill="both", expand=True)
         tk.Label(mid, text=f"📁 {category}", bg=c["card_bg"], fg=c["text"],
                  font=font(FS["md"], "bold"), anchor="w").pack(fill="x")
-        names = "、".join(short_name(i.display_name, 10) for i in inner[:6])
-        if len(inner) > 6:
-            names += f" 等 {len(inner)} 项"
-        names_lab = tk.Label(mid, text=names if names else "（空分类）",
+        # 项目名摘要：整名优先，放不下的折成「等 N 项」，全行最多一处省略号。
+        # 旧写法是短名字（按字数砍 10 个字）→ 拼起来 → wraplength 折行，
+        # 折出来的第二行再被卡片高度裁掉，一行里三层截断。
+        # 也不再用 wraplength：折行会让「一句话」变成「半句话 + 半句话」。
+        names = [i.display_name for i in inner]
+        names_lab = tk.Label(mid, text="、".join(names) if names else "（空分类）",
                              bg=c["card_bg"], fg=c["sidebar_muted"],
-                             font=font(FS["xs"]), anchor="w", wraplength=200,
-                             justify="left")
+                             font=font(FS["xs"]), anchor="w", justify="left")
         names_lab.pack(fill="x")
-        # 项目名太长会把右侧按钮挤出卡片：让名字随卡片宽度折行
-        names_lab.bind("<Configure>", lambda e, l=names_lab:
-                       l.configure(wraplength=max(80, e.width - SP["lg"])))
+        # 右边有按钮，文字不能撑开卡片：按标签真实宽度重排，超出用「等 N 项」
+        fit_name_line(names_lab, names, pad=SP["sm"])
 
         self._card_buttons(card, (
             ("打开", lambda: self._open(category), True),
