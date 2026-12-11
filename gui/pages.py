@@ -26,6 +26,7 @@ from gui.tokens import (BAR_H, BTN_H_SM, FS, ICON_SLOT, ICON_SLOT_R, RADIUS,
 from gui.widgets import (open_target, make_photo, rounded_rect,
                          center_window, dialog_header, fit_text, fit_name_line,
                          hline, stat_bar, shrink, ModernButton, hover_card,
+                         play_bar_animations, cancel_bar_animations,
                          RoundedCheck, RoundedRadio, RoundedEntry, ScrolledFrame)
 
 # ---- 磁贴尺寸（基准值；网格变宽时整体按倍率放大） ----
@@ -80,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.6"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.7"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -1499,18 +1500,53 @@ class CategoriesPage(BasePage):
 # ======================================================================
 # 3. 统计页
 # ======================================================================
+def _shares(values, total):
+    """把各项数量换算成整数百分比，且合计正好 100（最大余数法）。
+
+    逐个 round 的话 1/3 三个项会显示 33+33+33=99，读者对着合计核对时会以为
+    数据丢了；最大余数法把余下的 1 个点补给小数部分最大的那项。
+    """
+    if total <= 0 or not values:
+        return [0] * len(values)
+    raw = [v * 100.0 / total for v in values]
+    out = [int(x) for x in raw]
+    left = 100 - sum(out)
+    if left > 0:
+        order = sorted(range(len(raw)), key=lambda i: raw[i] - out[i],
+                       reverse=True)
+        for i in order[:left]:
+            out[i] += 1
+    return out
+
+
 class StatsPage(BasePage):
     key = "stats"
     title = "数据统计"
     subtitle = "桌面整理情况的概览"
 
+    # 名称列上限（约 8 个汉字）：分类名是用户自己起的，长的能写一整句。
+    # 不封顶的话一个长名会把轨道推到屏幕中间，十几行的条全都不一样长。
+    NAME_CAP = px(120)
+
     def _build(self):
         self._toolbar([("refresh", "刷新", self.refresh)])
         self.body = self._scroll_body().body
+        self._bars = []
         self.refresh()
+
+    def on_hide(self):
+        # 页面切走时 after 还在队列里：画布一会儿就被 destroy，回调再去画
+        # 会抛 TclError；先取消，比在每个回调里 try 更干净
+        cancel_bar_animations(self._bars)
+
+    def _animated(self):
+        """只有当前页才播入场动画：_build 阶段页面还没上屏，宽度是 1。"""
+        return getattr(self.app, "current_page", None) is self
 
     def refresh(self):
         c = self.C
+        cancel_bar_animations(self._bars)
+        self._bars = []
         for w in self.body.winfo_children():
             w.destroy()
         items = scan_desktop()
@@ -1533,7 +1569,6 @@ class StatsPage(BasePage):
         #
         # 改成一张「进度」主卡：完成率是唯一的主角（28pt 强调色 + 进度条），
         # 分母以小字贴在旁边；分类 / 类型的分项数字只留在下面的条形图里。
-        # 卡片虽然还是整宽，但内容是左对齐的，宽度被进度条吃满，不再有空档。
         rate = (done / float(total)) if total else 0.0
         holder, card = elevation.card(
             self.body, c, level="sm", fill=c["card"], border=c["border"],
@@ -1543,38 +1578,100 @@ class StatsPage(BasePage):
                  font=font(FS["xs"]), anchor="w").pack(fill="x")
         num_row = tk.Frame(card, bg=c["card"])
         num_row.pack(fill="x", pady=(SP["none"], SP["sm"]))
+        f_hero = tkfont.Font(font=font(FS["hero"], "bold"))
+        f_sm = tkfont.Font(font=font(FS["sm"]))
+        # 28pt 与 11pt 的 descent 不一样，直接 side="left" 是「垂直居中」：
+        # 小字会浮在大字基线上方 9px。按 ascent 之差补 padding 才落在同一条线
+        lift = max(0, f_hero.metrics("ascent") - f_sm.metrics("ascent"))
         tk.Label(num_row, text=f"{rate * 100:.0f}%", bg=c["card"],
-                 fg=c["accent"],
-                 font=font(FS["hero"], "bold")).pack(side="left")
+                 fg=c["accent"] if total else c["text_3"],
+                 font=font(FS["hero"], "bold"),
+                 anchor="w").pack(side="left", anchor="n")
         tk.Label(num_row,
-                 text=(f"桌面共 {total} 项" if total
-                       else "桌面上没有可统计的项目"),
+                 text=(f"已归类 {done} / {total} 项" if total
+                       else "桌面是空的"),
                  bg=c["card"], fg=c["text_3"], font=font(FS["sm"]),
-                 anchor="w").pack(side="left", padx=(SP["sm"], SP["none"]))
-        bar_row = tk.Frame(card, bg=c["card"])
-        bar_row.pack(fill="x", pady=(SP["none"], SP["xs"]))
-        stat_bar(bar_row, rate, c, width=px(240), stretch=True,
-                 padx=SP["none"])
-
-        # 分类 / 类型分布：空桌面时整块跳过——概览卡已经说过「没有可统计的项目」，
-        # 再摆一张逐行 0 项 · 0% 的表只是把同一句话说了三遍
+                 anchor="w").pack(side="left", anchor="n",
+                                  padx=(SP["sm"], SP["none"]), pady=(lift, 0))
+        if total and done >= total:
+            tk.Label(num_row, text="· 全部归类完毕", bg=c["card"],
+                     fg=c["ok"], font=font(FS["sm"]), anchor="w").pack(
+                side="left", anchor="n", padx=(SP["xs"], SP["none"]),
+                pady=(lift, 0))
         if total:
-            # 分类分布
+            bar_row = tk.Frame(card, bg=c["card"])
+            bar_row.pack(fill="x", pady=(SP["none"], SP["xs"]))
+            stat_bar(bar_row, rate, c, width=px(240), stretch=True,
+                     padx=SP["none"], animate=self._animated(),
+                     anim_sink=self._bars)
+        else:
+            # 0 项时不留一条空槽：一条纯灰的槽说明不了任何事，只会让人以为
+            # 进度条没加载出来
+            tk.Label(card, text="放点东西到桌面，这里就有内容了",
+                     bg=c["card"], fg=c["text_muted"], font=font(FS["sm"]),
+                     anchor="w").pack(fill="x", pady=(SP["none"], SP["xs"]))
+
+        # 先把数据算清楚，再定列宽：0 项的分类不会出现在行里（折成脚注），
+        # 若还按它的名字去撑名称列，一条从没显示过的长名字就能推歪整页
+        cats, shown, empty, un, shares = [], [], [], 0, []
+        kinds, shown_k, empty_k = [], [], []
+        if total:
+            cats = [(cat, counts.get(cat, 0)) for cat in self.cfg.categories]
+            cats.sort(key=lambda kv: (-kv[1], kv[0]))     # 占比降序，同数按名字
+            shown = [(n, v) for n, v in cats if v]
+            empty = [n for n, v in cats if not v]
+            un = total - done
+            shares = _shares([v for _, v in shown] + ([un] if un else []), total)
+            kinds = [(KIND_LABEL.get(k, k),
+                      sum(1 for i in items if i.kind == k))
+                     for k in ("shortcut", "dir", "file")]
+            shown_k = [(n, v) for n, v in kinds if v]
+            empty_k = [n for n, v in kinds if not v]
+
+        # 一张全局网格装下所有分布行：每个 section 各自 grid 的话，各表的
+        # 名称列宽不一样，条就从不同的 x 起跑，「对齐」只剩口头上的。
+        # 左右各缩进「阴影余量 + 卡片内边距」：开头和结尾都落在概览卡的
+        # 文字边缘上，而不是贴着滚动区的边跑
+        gutter = elevation.MARGIN + SP["lg"]
+        self._table = tk.Frame(self.body, bg=c["app_bg"])
+        self._table.pack(fill="x", padx=(gutter, gutter))
+        table = self._table
+        names = ([n for n, _ in shown] + [n for n, _ in shown_k]
+                 + (["未归类"] if un else []))
+        widest = max([f_sm.measure(n) for n in names] + [px(48)])
+        self._name_w = max(px(48), min(widest + px(4), self.NAME_CAP))
+        self._count_w = f_sm.measure("999 项") + px(6)
+        self._pct_w = f_sm.measure("100%") + px(2)
+        table.grid_columnconfigure(0, minsize=self._name_w)
+        table.grid_columnconfigure(1, weight=1)     # 轨道吃掉剩余宽度
+        table.grid_columnconfigure(2, minsize=self._count_w)
+        table.grid_columnconfigure(3, minsize=self._pct_w)
+        self._row_i = 0
+
+        # 分类 / 类型分布：空桌面时整块跳过——概览卡已经说过「桌面是空的」
+        if total:
             self._section("分类分布")
-            for cat in self.cfg.categories:
-                n = counts.get(cat, 0)
-                self._row(cat, n, total)
-            n = total - done
-            if n:
-                self._row("未归类", n, total)
+            for (cat, n), pct in zip(shown, shares):
+                self._row(cat, n, total, pct)
+            if un:
+                # 未归类排在最后一名，但它不是一个「分类」而是待办：给警示色，
+                # 并且永远不和别的分类抢排序位置
+                self._row("未归类", un, total, shares[-1], tone="warn")
+            if empty:
+                self._footnote(self._empty_note(empty, "空分类"))
 
-            # 类型分布
             self._section("类型分布")
-            for kind in ("shortcut", "dir", "file"):
-                n = sum(1 for i in items if i.kind == kind)
-                self._row(KIND_LABEL.get(kind, kind), n, total)
+            for (name, n), pct in zip(shown_k,
+                                      _shares([v for _, v in shown_k], total)):
+                self._row(name, n, total, pct)
+            if empty_k:
+                self._footnote("、".join(f"{n} 0 项" for n in empty_k))
 
-        # 专注与计划：番茄轮数 / 累计专注 / 计划完成率
+        # 专注与计划：换掉条形语言
+        #
+        # 原来「计划完成 2 项 · 50%」和桌面占比共用一根刻度：分母是 4 个计划，
+        # 不是 26 个桌面项，两个 50% 在同一条轨道上根本不是一回事。这里改成
+        # 三个并排的数字块——只陈述数值，不暗示它们和上面的占比同类。
         self._section("专注与计划")
         st = self.cfg.get_setting("pomo_stats") or {}
         if not isinstance(st, dict):
@@ -1584,41 +1681,128 @@ class StatsPage(BasePage):
             focus_min = int(st.get("focus_minutes") or 0)
         except (TypeError, ValueError):
             sessions, focus_min = 0, 0
-        if sessions:
-            tk.Label(self.body,
-                     text=(f"🍅 完成 {sessions} 轮番茄钟 · 累计专注 "
-                           f"{focus_min // 60} 小时 {focus_min % 60} 分钟"),
-                     bg=c["app_bg"], fg=c["text"],
-                     font=font(FS["sm"])).pack(anchor="w", pady=SP["xs"])
-        else:
-            tk.Label(self.body, text="🍅 还没有完成过番茄钟 · 时间管理页开始第一轮",
-                     bg=c["app_bg"], fg=c["text_muted"],
-                     font=font(FS["sm"])).pack(anchor="w", pady=SP["xs"])
+        metrics = []
+        if sessions or focus_min:
+            hh, mm = divmod(max(0, focus_min), 60)
+            metrics.append((f"{sessions} 轮", "番茄轮数"))
+            metrics.append((f"{hh} 小时 {mm} 分", "累计专注"))
         plans = self.cfg.plans
         if plans:
             done_plans = sum(1 for p in plans if p.get("done"))
-            self._row("计划完成", done_plans, len(plans))
+            metrics.append((f"{done_plans} / {len(plans)}", "计划完成"))
+        if metrics:
+            self._metrics(metrics)
+        else:
+            self._hint("clock", "还没有专注记录 · 到时间管理开始第一轮")
 
+        # 滚动到底别再贴着窗口下沿收尾（原来只剩 8px）
+        tk.Frame(self.body, height=SP["lg"], bg=c["app_bg"]).pack(fill="x")
+
+        self._play_bars()
         self.app.update_topbar(f"已归类 {done}/{total} 项" if total
                                else "暂无桌面项目", source=self)
 
+    def _play_bars(self):
+        if not self._bars:
+            return
+        if self._animated():
+            play_bar_animations(self._bars)
+        else:
+            for cv in self._bars:          # 页面没上屏：直接画满，别留一堆定时器
+                try:
+                    cv._bar_paint_full()
+                    cv._bar_done = True
+                except tk.TclError:
+                    pass
+
     def _section(self, text):
         c = self.C
-        tk.Label(self.body, text=text, bg=c["app_bg"], fg=c["text"],
-                 font=font(FS["sm"], "bold"), anchor="w").pack(
-            fill="x", pady=(SP["lg"], SP["xs"]))
-        hline(self.body, c["divider"], pady=(SP["none"], SP["sm"]))
+        tk.Label(self._table, text=text, bg=c["app_bg"], fg=c["text_3"],
+                 font=font(FS["md"], "bold"), anchor="w").grid(
+            row=self._row_i, column=0, columnspan=4, sticky="w",
+            pady=(SP["lg"] if self._row_i == 0 else SP["xl"], SP["md"]))
+        self._row_i += 1
 
-    def _row(self, name, n, total):
+    def _row(self, name, n, total, pct=None, tone=None):
+        """一行分布：名称 / 轨道 / 数量 / 占比，四列共用页级网格。
+
+        旧写法是「定宽 width=12 的名称 + pack expand 的条 + 紧跟其后的
+        文字」：轨道有多长取决于右边那段文字多宽，于是 42% 的条比 35% 的短
+        16px，条右端落在三个位置，数值列跟着左右跳。分列之后轨道的左右端
+        都是同一条竖线，条长才真的可比。
+        """
         c = self.C
-        row = tk.Frame(self.body, bg=c["app_bg"])
-        row.pack(fill="x", pady=SP["xs"])
-        tk.Label(row, text=name, bg=c["app_bg"], fg=c["text"],
-                 font=font(FS["sm"]), width=12, anchor="w").pack(side="left")
-        stat_bar(row, (n / total) if total else 0, c, width=260, stretch=True)
-        pct = f"{n / total * 100:.0f}%" if total else "0%"
-        tk.Label(row, text=f"{n} 项 · {pct}", bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left", padx=SP["md"])
+        f = tkfont.Font(font=font(FS["sm"]))
+        gap = (SP["none"], SP["xs"])      # 行距挂在每个格子上：Tk 的 grid 没有
+        # 行间 pady（-pad 只收单个距离，会上下都撑开），四格统一挂同样的
+        # padding 才能保证行高一致、文字与轨道在同一条水平线上
+        label = tk.Label(self._table, text=fit_text(name, f, self._name_w - px(2)),
+                         bg=c["app_bg"],
+                         fg=c["warn"] if tone == "warn" else c["text"],
+                         font=font(FS["sm"]), anchor="w")
+        label.grid(row=self._row_i, column=0, sticky="w", pady=gap)
+        stat_bar(self._table, (n / total) if total else 0, c, width=px(120),
+                 stretch=True,
+                 grid_opts=dict(row=self._row_i, column=1, sticky="ew",
+                                padx=(SP["md"], SP["lg"]), pady=gap),
+                 tone=tone, animate=self._animated(), anim_sink=self._bars)
+        p = pct if pct is not None else (int(round(n * 100.0 / total))
+                                         if total else 0)
+        tk.Label(self._table, text=f"{n} 项", bg=c["app_bg"], fg=c["text_3"],
+                 font=font(FS["sm"]), anchor="e").grid(
+            row=self._row_i, column=2, sticky="e", pady=gap)
+        tk.Label(self._table, text=f"{p}%", bg=c["app_bg"],
+                 fg=c["text"] if n else c["text_muted"],
+                 font=font(FS["sm"]), anchor="e").grid(
+            row=self._row_i, column=3, sticky="e",
+            padx=(SP["sm"], SP["none"]), pady=gap)
+        self._row_i += 1
+
+    def _footnote(self, text):
+        c = self.C
+        tk.Label(self._table, text=text, bg=c["app_bg"], fg=c["text_muted"],
+                 font=font(FS["xs"]), anchor="w").grid(
+            row=self._row_i, column=0, columnspan=4, sticky="w",
+            pady=(SP["xs"], SP["none"]))
+        self._row_i += 1
+
+    @staticmethod
+    def _empty_note(names, label):
+        """0 值的行不占表格行，折成一句脚注：全列出来就太长，取前三个。"""
+        head = "、".join(names[:3])
+        if len(names) > 3:
+            head += f" 等 {len(names)} 个"
+        return f"{label} {len(names)} 个：{head}"
+
+    def _metrics(self, items):
+        """并排数字块：值在上、说明在下，等分列宽。"""
+        c = self.C
+        box = tk.Frame(self._table, bg=c["app_bg"])
+        box.grid(row=self._row_i, column=0, columnspan=4, sticky="ew",
+                 pady=(SP["xs"], SP["none"]))
+        self._row_i += 1
+        for i, (val, label) in enumerate(items):
+            box.grid_columnconfigure(i, weight=1)
+            cell = tk.Frame(box, bg=c["app_bg"])
+            cell.grid(row=0, column=i, sticky="w")
+            tk.Label(cell, text=val, bg=c["app_bg"], fg=c["text"],
+                     font=font(FS["lg"], "bold"), anchor="w").pack(fill="x")
+            tk.Label(cell, text=label, bg=c["app_bg"], fg=c["text_muted"],
+                     font=font(FS["xs"]), anchor="w").pack(fill="x")
+
+    def _hint(self, icon, text):
+        c = self.C
+        row = tk.Frame(self._table, bg=c["app_bg"])
+        row.grid(row=self._row_i, column=0, columnspan=4, sticky="w",
+                 pady=(SP["xs"], SP["none"]))
+        self._row_i += 1
+        size = px(16)
+        cv = tk.Canvas(row, width=size, height=size, bg=c["app_bg"],
+                       highlightthickness=0)
+        cv.pack(side="left", padx=(SP["none"], SP["sm"]))
+        draw_icon(cv, icon, size, c["text_muted"], ox=0, oy=0, clear=False)
+        tk.Label(row, text=text, bg=c["app_bg"], fg=c["text_muted"],
+                 font=font(FS["sm"])).pack(side="left")
 
 
 # ======================================================================

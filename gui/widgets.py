@@ -9,6 +9,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import messagebox
@@ -1156,35 +1157,182 @@ def hline(parent, color, padx=SP["none"], pady=SP["sm"]):
 
 
 def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
-             stretch=False, padx=None):
-    """统计占比条：底槽 + 按 ratio 填充的彩色条（自动 pack 到 parent）。
+             stretch=False, padx=None, grid_opts=None, tone=None,
+             animate=False, anim_sink=None):
+    """统计占比条：底槽 + 按 ratio 填充的彩色条。
+
+    布局两选一：默认 pack（side / padx / stretch 那套，老用法）；
+    传 grid_opts=dict(...) 时改成 grid，参数原样转给 wrap.grid()——统计页
+    要把「名称 / 轨道 / 数量 / 占比」排成四列，靠 pack 各排各的永远对不齐。
+    注意 grid 下 stretch 由 sticky="ew" 负责，调用方自己给。
 
     stretch=True 时横向占满剩余空间：窗口拉大，占比条也跟着变长
     （固定宽度的话，大窗口上会缩在左边一小段，显得内容没跟着放大）。
     padx=None 时取 SP["xs"]（跟在文字后面那段呼吸位）；整条贴着容器左边缘
     独当一面时传 0，否则会和上方左对齐的标题错开几个像素。
+
+    tone="warn" 用警示色填充（未归类那行），其余走强调色。
+
+    animate=True 只是「把这条登记进 anim_sink、先不画满」，真正的动画由
+    play_bar_animations() 统一起跑：要等布局把宽度算出来才敢动，逐条自己
+    起跳会在 stretch 场景里从 0 宽度开始画。
     """
     if padx is None:
         padx = SP["xs"]
+    fill = c["stat_bar"] if tone is None else c[tone]
     wrap = tk.Frame(parent, bg=c["stat_bar_bg"], width=width, height=height)
-    wrap.pack(side=side, padx=padx, fill="x" if stretch else "",
-              expand=bool(stretch))
+    if grid_opts is not None:
+        wrap.grid(**grid_opts)
+    else:
+        opts = {"side": side, "padx": padx}
+        if stretch:
+            opts.update(fill="x", expand=True)
+        wrap.pack(**opts)
     wrap.pack_propagate(False)
     cv = tk.Canvas(wrap, width=width, height=height, bg=c["stat_bar_bg"],
                    highlightthickness=0, bd=0)
-    cv.pack(fill="both" if stretch else "", expand=bool(stretch))
+    if stretch:
+        cv.pack(fill="both", expand=True)
+    else:
+        cv.pack()
     r = 0.0 if ratio <= 0 else (1.0 if ratio >= 1 else ratio)
 
-    def paint(px=None):
-        cv.delete("all")
-        if r <= 0:
+    def paint(fraction, w):
+        cv.delete("fill")
+        if fraction <= 0:
             return
-        w = int(px or cv.winfo_width() or width)
-        cv.create_rectangle(0, 0, max(2, int(w * r)), height,
-                            fill=c["stat_bar"], outline="")
+        cv.create_rectangle(0, 0, max(1, int(w * fraction)), height,
+                            fill=fill, outline="", tags="fill")
+
+    cv._bar_ratio = r
+    cv._bar_job = None
+    cv._bar_done = not animate
+    cv._bar_draw = paint
+
+    def paint_full(w=None):
+        paint(r, int(w or cv.winfo_width() or width))
+
+    cv._bar_paint_full = paint_full
+
+    def on_resize(e):
+        # 动画没跑完之前别抢着画满：Configure 会跟着布局来，抢画就是「先满后退」
+        if not cv._bar_done:
+            return
+        paint(r, e.width)
 
     if stretch:
-        cv.bind("<Configure>", lambda e: paint(e.width))
+        cv.bind("<Configure>", on_resize)
+    if animate:
+        if anim_sink is not None:
+            anim_sink.append(cv)
     else:
-        paint(width)
+        paint_full(width)
     return wrap
+
+
+# ---------------------------------------------------------------- 条形入场动画
+# 只播一次：统计页每次 refresh 重建全部行，此时播一遍；滚动、改窗口大小、
+# 切主题都不重播——那些是「同一批数据的重新排版」，动起来反而像在刷新数据。
+FRAME_MS = 16
+_ANIM_MOTION = None
+
+
+def _motion_enabled() -> bool:
+    """系统是否允许界面动画（设置里的「显示动画」关掉时这里返回 False）。"""
+    global _ANIM_MOTION
+    if _ANIM_MOTION is None:
+        try:
+            import ctypes
+            flag = ctypes.c_int(1)
+            ok = ctypes.windll.user32.SystemParametersInfoW(
+                0x1042, 0, ctypes.byref(flag), 0)      # SPI_GETCLIENTAREAANIMATION
+            _ANIM_MOTION = bool(flag.value) if ok else True
+        except Exception:
+            _ANIM_MOTION = True
+    return _ANIM_MOTION
+
+
+def _bar_alive(cv) -> bool:
+    try:
+        return bool(cv.winfo_exists())
+    except tk.TclError:
+        return False
+
+
+def _bar_snap(cv) -> None:
+    """直接画到目标值（动画关闭 / 等不到宽度时的兜底）。"""
+    try:
+        cv._bar_paint_full()
+        cv._bar_job = None
+        cv._bar_done = True
+    except tk.TclError:
+        pass
+
+
+def _bar_start(cv, duration: int, tries: int = 0) -> None:
+    if not _bar_alive(cv):
+        return
+    if cv.winfo_width() <= 2 and tries < 12:   # 还没上屏，等布局给出宽度
+        cv._bar_job = cv.after(24, lambda: _bar_start(cv, duration, tries + 1))
+        return
+    if cv.winfo_width() <= 2:
+        _bar_snap(cv)
+        return
+    t0 = time.perf_counter()
+    ratio = cv._bar_ratio
+
+    def step():
+        if not _bar_alive(cv):
+            return
+        # 宽度每帧现取：grid / pack 把画布撑开和动画起跑是两个独立事件，
+        # 起跑时抓到的可能还是「请求宽度」（240），画完就永远停在半截
+        w = cv.winfo_width()
+        if w <= 2:
+            return
+        try:
+            t = min(1.0, (time.perf_counter() - t0) / (duration / 1000.0))
+            cv._bar_draw(ratio * (1.0 - (1.0 - t) ** 3), w)   # ease-out cubic
+            if t < 1.0:
+                cv._bar_job = cv.after(FRAME_MS, step)
+            else:
+                cv._bar_draw(ratio, w)
+                cv._bar_job = None
+                cv._bar_done = True
+        except tk.TclError:
+            pass
+
+    step()
+
+
+def play_bar_animations(bars, duration: int = 380, stagger: int = 26) -> None:
+    """让一批 stat_bar(animate=True) 的画布依次长出来。
+
+    stagger 让每一行晚 26ms 起步：全屏十几条同时从 0 弹到目标值像故障，
+    错开一点才有「数据在落位」的顺序感，总时长也能压在 0.6s 内。
+    """
+    bars = [cv for cv in (bars or []) if _bar_alive(cv)]
+    if not bars:
+        return
+    if not _motion_enabled():
+        for cv in bars:
+            _bar_snap(cv)
+        return
+    for i, cv in enumerate(bars):
+        cv._bar_done = False
+        cv._bar_job = cv.after(stagger * i, lambda cv=cv: _bar_start(cv, duration))
+
+
+def cancel_bar_animations(bars) -> None:
+    """掐掉还没跑完的动画（页面切走 / 重建前调用）。
+
+    不把条补画成满格：这条动画只在对的场景播放，取消之后画面就该停在调用方
+    决定的状态——通常是整页马上被销毁重建。
+    """
+    for cv in list(bars or []):
+        job = getattr(cv, "_bar_job", None)
+        if job is not None:
+            try:
+                cv.after_cancel(job)
+            except tk.TclError:
+                pass
+            cv._bar_job = None
