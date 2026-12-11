@@ -288,6 +288,33 @@ def icon_png(path: str, size: int = 48):
                  png_from_rgba(got[2], got[0], got[1]) if got else None)
 
 
+def icon_luminance(path: str, size: int = 48):
+    """图标不透明部分的平均亮度（0 黑 ~ 1 白）；取不到图标返回 None。
+
+    用来判断「这个图标放在某种底色上还看得见吗」：纯白图形的应用图标
+    （ChatGPT 那种白线稿 + 透明背景）放在白色卡片上，面积位置都对，
+    就是一块看不见的白——只剩个空框。
+    """
+    got = icon_rgba(path, size)
+    if not got:
+        return None
+    w, h, data = got
+    total = 0.0
+    n = 0
+    for i in range(0, len(data), 4):
+        a = data[i + 3]
+        if a < 32:                     # 透明像素不参与：取的是「图形本身」的亮度
+            continue
+        r, g, b = data[i], data[i + 1], data[i + 2]
+        f = lambda u: u / 12.92 if u <= 0.03928 else ((u + 0.055) / 1.055) ** 2.4
+        total += (0.2126 * f(r / 255.0) + 0.7152 * f(g / 255.0)
+                  + 0.0722 * f(b / 255.0))
+        n += 1
+    if not n:
+        return 1.0                     # 整张全透明：当成白，交给对比度判定去筛掉
+    return total / n
+
+
 def folder_icon_png(size: int = 48):
     """取系统文件夹图标 PNG 字节（用于分类文件夹磁贴）。"""
     if not _WIN:

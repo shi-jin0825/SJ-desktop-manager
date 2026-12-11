@@ -153,6 +153,80 @@ class PageSmokeTest(unittest.TestCase):
                     pass
 
     @staticmethod
+    def _walk(widget):
+        out, stack = [], [widget]
+        while stack:
+            w = stack.pop()
+            out.append(w)
+            stack.extend(w.winfo_children())
+        return out
+
+    def test_category_card_thumb_is_single_icon(self):
+        """分类卡缩略图只放一个图标，项目数交给标题旁的文字。
+
+        原来是 2×2 塞四个 20px 图标（间距 2px）：四张彩色图标在 48px 的槽
+        里连成一整块色斑，正常距离下既认不出是哪几个应用，也没有留白。
+        """
+        import sys as _sys
+        import gui.pages as pages_mod
+        from gui.pages import CategoriesPage
+        cat = "冒烟分类"
+        Item = type("Item", (), {})
+        fakes = []
+        for i in range(3):
+            it = Item()
+            # 用真实可执行文件当路径：图标取得出来才测得到「只放一个」
+            it.path = _sys.executable if i == 0 else os.path.join(
+                self._tmp, "fake%d.exe" % i)
+            it.name = os.path.basename(it.path)
+            it.display_name = "假项目 %d" % i
+            it.kind = "shortcut"
+            fakes.append(it)
+            self.cfg.assign(it.path, cat)
+        original = pages_mod.scan_desktop
+        pages_mod.scan_desktop = lambda *a, **k: fakes
+        app = self._app()
+        page = None
+        try:
+            page = CategoriesPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            holders = page.body.winfo_children()
+            self.assertTrue(holders, "分类卡一张都没画出来")
+            counts = []
+            for holder in holders:
+                side = pages_mod.THUMB
+                # 窗口是 withdraw 状态，winfo_width 拿不到真实值，用请求尺寸判断
+                thumbs = [w for w in self._walk(holder)
+                          if isinstance(w, tk.Canvas)
+                          and w.winfo_reqwidth() == side
+                          and w.winfo_reqheight() == side]
+                self.assertEqual(len(thumbs), 1,
+                                 "分类卡左侧缩略图不是恰好一块画布")
+                pv = thumbs[0]
+                icons = []
+                for it in pv.find_all():
+                    if pv.type(it) != "image":
+                        continue
+                    bbox = pv.bbox(it)
+                    if bbox != (0, 0, side, side):      # 铺满槽的是底板
+                        icons.append(bbox)
+                self.assertLessEqual(len(icons), 1,
+                                     "一个槽里塞了 %d 个图标" % len(icons))
+                counts.append([l.cget("text") for l in self._labels(holder)])
+            self.assertTrue(any("3 项" in texts for texts in counts),
+                            "目标分类卡没有项目数：%r" % (counts,))
+        finally:
+            pages_mod.scan_desktop = original
+            for it in fakes:
+                self.cfg.unassign(it.path)
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
+    @staticmethod
     def _labels(widget):
         out = []
         stack = [widget]

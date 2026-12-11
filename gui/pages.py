@@ -13,13 +13,14 @@ from tkinter import font as tkfont
 from tkinter import messagebox
 
 from core.scanner import scan_desktop, get_desktop_paths
-from core.icons import icon_png
+from core.icons import icon_png, icon_luminance
 from core import countdown as cd
 from core import hotkey
 from core.undo import UndoStack
 from gui import category_ops, elevation
 from gui.theme import (DEFAULT_THEME, THEMES, THEME_NAMES, get_theme, style_menu)
 from gui.fonts import font
+from gui.navicons import draw_icon
 from gui.tokens import (BAR_H, BTN_H_SM, FS, ICON_SLOT, ICON_SLOT_R, RADIUS,
                         SP, TILE_FONT, px)
 from gui.widgets import (open_target, make_photo, rounded_rect,
@@ -79,7 +80,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.5"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.6"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -207,7 +208,8 @@ class CategoryWindow(tk.Toplevel):
             return
 
         for idx, item in enumerate(items):
-            icon = make_photo(icon_png(item.path, icon_size), self._photos)
+            icon = make_photo(icon_png(item.path, icon_size), self._photos,
+                              master=self.frame)
             # 名字按磁贴像素宽截断；不给 Button 传字符单位的 width/height
             #（塞像素值会撑大内容画布，文字两边被裁），尺寸由 grid 槽位管
             tname = fit_text(item.display_name,
@@ -968,7 +970,8 @@ class DesktopPage(BasePage):
 
     def _mini_icon(self, path: str):
         """文件夹预览用的小图标：系统可能返回比请求大的图，缩到预览尺寸。"""
-        return shrink(make_photo(icon_png(path, self.preview_icon), self._photos),
+        return shrink(make_photo(icon_png(path, self.preview_icon), self._photos,
+                                 master=self),
                       self.preview_icon, self._photos)
 
     def _make_folder_tile(self, row, col, category, count):
@@ -1186,7 +1189,7 @@ class DesktopPage(BasePage):
             if not todo:
                 break
             path, size, setter = todo.pop(0)
-            photo = make_photo(icon_png(path, size), self._photos)
+            photo = make_photo(icon_png(path, size), self._photos, master=self)
             if photo is not None:
                 setter(photo)
         self._icon_job = self.after(1, self._pump_icons)
@@ -1333,6 +1336,33 @@ class DesktopPage(BasePage):
 # ======================================================================
 # 2. 分类页：分类卡片管理
 # ======================================================================
+# 分类卡左侧缩略图：48 的槽放一个 28 的代表图标，四周各留 10 的呼吸位
+#（原来 4 个 20px 图标以 2px 间距塞满整个槽）。都过 px()，高 DPI 下跟着字号一起长。
+THUMB = px(48)
+THUMB_ICON = px(28)
+THUMB_TRIES = 4             # 最多试几个候选图标，找第一个在槽底色上看得清的
+THUMB_MIN_CONTRAST = 1.35   # 再低就等于没画：纯白线稿图标在白底上只有 1.15
+
+
+def thumb_candidate(items, plate: str, size: int):
+    """挑一个在缩略图底色上看得清的代表图标；一个都不行返回 None。
+
+    白底应用（纯白线条 + 透明背景，ChatGPT 是典型）画进浅色卡片，位置和
+    尺寸都对，但整块看不见，只剩一个空槽。以前四个图标挤在一起时它只是
+    糊在色斑里看不出来；现在缩略图只放一个，选中谁就得保证谁看得见，
+    所以按「图标平均亮度 vs 槽底色」的对比度筛一遍，跳过看不见的。
+    """
+    pl = elevation.luminance(plate)
+    for item in items[:THUMB_TRIES]:
+        lum = icon_luminance(item.path, size)
+        if lum is None:                     # 取不到图标：换下一个候选
+            continue
+        hi, lo = max(lum, pl), min(lum, pl)
+        if (hi + 0.05) / (lo + 0.05) >= THUMB_MIN_CONTRAST:
+            return item
+    return None
+
+
 class CategoriesPage(BasePage):
     key = "categories"
     title = "分类管理"
@@ -1377,23 +1407,59 @@ class CategoriesPage(BasePage):
             padx=SP["md"], pady=SP["md"])
         holder.pack(fill="x")
 
-        # 左侧：2×2 图标预览
-        pv = tk.Canvas(card, width=48, height=48, bg=c["card_bg"],
+        # 左侧缩略图：一个代表图标，不再是 2×2 塞四个。
+        # 旧写法把 4 个 20px 图标以 2px 间距码进 48px 的槽里：四张彩色图标
+        # 连成一整块色斑，缩到正常看屏幕的距离，既认不出是哪几个应用，
+        # 也没有一点留白；十几张分类卡排下来，左边缘像一条花的噪点带。
+        # 缩略图只需要回答「这是哪一类」，数量由标题旁的「N 项」说，
+        # 一件活儿交给一个元素，两边都不挤。
+        pv = tk.Canvas(card, width=THUMB, height=THUMB, bg=c["card_bg"],
                        highlightthickness=0)
         pv.pack(side="left", padx=(SP["none"], SP["md"]))
-        rounded_rect(pv, 1, 1, 47, 47, r=10, fill=c["folder_panel"],
-                     outline=c["divider"])
-        for i, item in enumerate(inner[:4]):
-            r, cc = divmod(i, 2)
-            mini = shrink(make_photo(icon_png(item.path, 20), self._photos),
-                          20, self._photos)
-            if mini:
-                pv.create_image(13 + cc * 22, 13 + r * 22, image=mini)
+        # 底色用 subtle：浅色下比卡片低一档、深色下比卡片深一档，和首页
+        # 磁贴的图标槽同一个令牌；用 folder_panel 的话在浅色主题里等于
+        # 白底画白框，只剩一圈描边浮在那儿
+        plate = c["subtle"]
+        # 圆角底板走 plate_photo（有抗锯齿）而不是 create_polygon：多边形
+        # 的圆角是一节一节的台阶，紧挨着卡片那张精修圆角一眼看出差别。
+        # 同尺寸同色共用一张缓存图，一页几个卡片只渲染一次。
+        img = elevation.plate_photo(pv, THUMB, THUMB, RADIUS["md"], 1,
+                                    "#000000", 0, plate, plate, 0, 0, 0)
+        if img is not None:
+            pv.create_image(0, 0, image=img, anchor="nw")
+        else:
+            rounded_rect(pv, 0, 0, THUMB - 1, THUMB - 1, r=RADIUS["md"],
+                         fill=plate, outline=c["divider"])
+        pick = thumb_candidate(inner, plate, THUMB_ICON)
+        hero = (make_photo(icon_png(pick.path, THUMB_ICON), self._photos,
+                           master=pv)
+                if pick is not None else None)
+        if hero:
+            pv.create_image(THUMB / 2.0, THUMB / 2.0, image=hero)
+        else:
+            # 空分类 / 没有看得清的图标：线性文件夹，和工具栏、侧栏同一套图标语言
+            draw_icon(pv, "folder", THUMB_ICON, c["text_muted"],
+                      ox=(THUMB - THUMB_ICON) / 2.0,
+                      oy=(THUMB - THUMB_ICON) / 2.0, clear=False)
 
         mid = tk.Frame(card, bg=c["card_bg"])
         mid.pack(side="left", fill="both", expand=True)
-        tk.Label(mid, text=f"📁 {category}", bg=c["card_bg"], fg=c["text"],
-                 font=font(FS["md"], "bold"), anchor="w").pack(fill="x")
+        head = tk.Frame(mid, bg=c["card_bg"])
+        head.pack(fill="x")
+        f_title = font(FS["md"], "bold")
+        f_count = font(FS["xs"])
+        tk.Label(head, text=f"📁 {category}", bg=c["card_bg"], fg=c["text"],
+                 font=f_title, anchor="w").pack(side="left")
+        # 项目数接手被删掉的那三个小图标的信息：数字比图标更适合逐行扫读，
+        # 也不会因为分类里有几个白底图标就在深色主题里炸出一片亮点。
+        # 顶部对齐再补「两个字号 ascent 之差」= 落在同一条基线上；直接
+        # 底部对齐的话小字会浮高 3px（12pt 与 10pt 的下沉量不一样）
+        top = max(0, tkfont.Font(font=f_title).metrics("ascent")
+                  - tkfont.Font(font=f_count).metrics("ascent"))
+        tk.Label(head, text=f"{len(inner)} 项", bg=c["card_bg"],
+                 fg=c["text_muted"], font=f_count, anchor="w").pack(
+                     side="left", anchor="n", padx=(SP["sm"], 0),
+                     pady=(top, 0))
         # 项目名摘要：整名优先，放不下的折成「等 N 项」，全行最多一处省略号。
         # 旧写法是短名字（按字数砍 10 个字）→ 拼起来 → wraplength 折行，
         # 折出来的第二行再被卡片高度裁掉，一行里三层截断。

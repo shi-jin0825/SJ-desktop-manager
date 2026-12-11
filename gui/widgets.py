@@ -53,12 +53,18 @@ def open_target(path: str):
         messagebox.showerror("打开失败", str(e))
 
 
-def make_photo(png, sink: list):
-    """把 PNG 字节转成 tkinter PhotoImage；sink 用于持有引用防止被回收。"""
+def make_photo(png, sink: list, master=None):
+    """把 PNG 字节转成 tkinter PhotoImage；sink 用于持有引用防止被回收。
+
+    master 要显式给：不带 master 的 PhotoImage 挂在「默认根」上，默认根
+    可能是另一个（已销毁的）解释器，图片名就变成 image "pyimageN" doesn't
+    exist——单测里每个用例都新开一个 Tk，一撞一个准。
+    """
     if not png:
         return None
     try:
-        photo = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
+        photo = tk.PhotoImage(master=master,
+                              data=base64.b64encode(png).decode("ascii"))
     except tk.TclError:
         return None
     sink.append(photo)

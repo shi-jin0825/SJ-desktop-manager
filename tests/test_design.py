@@ -200,6 +200,64 @@ class TileScaleTest(unittest.TestCase):
 
 
 @require_pages
+class ThumbCandidateTest(unittest.TestCase):
+    """分类卡缩略图选图：只挑在槽底色上看得见的那个代表图标。
+
+    纯白线稿图标（ChatGPT）放进浅色卡片，位置尺寸都对但整块看不见。
+    以前四个图标挤在一起只是糊在色斑里；现在槽里只有一个，选中谁就得
+    保证谁看得见，所以按对比度筛。
+    """
+
+    PLATE_LIGHT = "#e8ecf4"     # theme.light["subtle"]：缩略图底板
+    PLATE_DARK = "#141822"      # theme.dark["subtle"]
+
+    def _pick(self, lums, plate):
+        from types import SimpleNamespace
+        import gui.pages as pages_mod
+        items = [SimpleNamespace(path="p%d" % i) for i in range(len(lums))]
+        table = {"p%d" % i: v for i, v in enumerate(lums)}
+        orig = pages_mod.icon_luminance
+        pages_mod.icon_luminance = lambda path, size=56: table[path]
+        try:
+            got = pages_mod.thumb_candidate(items, plate, 56)
+        finally:
+            pages_mod.icon_luminance = orig
+        return None if got is None else got.path
+
+    def test_skips_white_icon_on_light_plate(self):
+        """白图标跳过，换成后面看得清的那个（不是整槽空着）。"""
+        self.assertEqual(self._pick([1.0, 0.05], self.PLATE_LIGHT), "p1")
+
+    def test_all_white_falls_back(self):
+        self.assertIsNone(self._pick([0.98, 0.95, 1.0], self.PLATE_LIGHT))
+
+    def test_same_white_icon_ok_on_dark_plate(self):
+        """深色槽上白图标是清楚的，同一个图标不该被一刀切掉。"""
+        self.assertEqual(self._pick([1.0], self.PLATE_DARK), "p0")
+
+    def test_dark_icon_skipped_on_dark_plate(self):
+        self.assertIsNone(self._pick([0.02], self.PLATE_DARK))
+
+    def test_missing_icon_is_skipped(self):
+        self.assertEqual(self._pick([None, 0.05], self.PLATE_LIGHT), "p1")
+
+    def test_mid_tone_icon_is_kept(self):
+        """哨兵：阈值别定太狠。中等亮度、但确实分得开的图标要能选上。
+
+        阈值 1.35 落在「白图标 ≈1.15」和「真正的低对比（柠檬黄 ≈1.31）」之间：
+        前者是看不见，后者本来就该让位给下一个候选。
+        """
+        self.assertEqual(self._pick([0.45], self.PLATE_LIGHT), "p0")
+
+    def test_attempts_are_capped(self):
+        """全是白图标时不能一路扫完整个分类（9 个图标 = 9 次提取）。"""
+        self.assertIsNone(self._pick([1.0] * 6 + [0.05], self.PLATE_LIGHT))
+
+    def test_empty_category(self):
+        self.assertIsNone(self._pick([], self.PLATE_LIGHT))
+
+
+@require_pages
 class ButtonRowPlanTest(unittest.TestCase):
     """工具栏分行：核心约束是「每行总宽不超过容器」。
 
