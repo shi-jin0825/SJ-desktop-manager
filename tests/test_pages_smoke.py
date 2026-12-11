@@ -152,6 +152,84 @@ class PageSmokeTest(unittest.TestCase):
                 except Exception:
                     pass
 
+    @staticmethod
+    def _labels(widget):
+        out = []
+        stack = [widget]
+        while stack:
+            w = stack.pop()
+            if isinstance(w, tk.Label):
+                out.append(w)
+            stack.extend(w.winfo_children())
+        return out
+
+    @staticmethod
+    def _plates(widget):
+        from gui import elevation
+        out = []
+        stack = [widget]
+        while stack:
+            w = stack.pop()
+            if isinstance(w, elevation.Plate):
+                out.append(w)
+            stack.extend(w.winfo_children())
+        return out
+
+    def test_stats_overview_is_one_card(self):
+        """统计页顶部只能有一张概览卡。
+
+        曾经是 4 张等分整宽的 KPI 卡（桌面项目 / 已归类 / 未归类 / 分类数），
+        每个两三位数都独占 1/4 屏宽，且这 4 个数在下面的分布表里又各说一遍。
+        现在改为一张「进度」卡：完成率 + 进度条，分项数字只留在条形图里。
+        """
+        from gui.pages import StatsPage
+        app = self._app()
+        page = None
+        try:
+            page = StatsPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            plates = self._plates(page.body)
+            self.assertEqual(len(plates), 1,
+                             "概览区又变回多张卡片了：%d 张" % len(plates))
+            texts = [l.cget("text") for l in self._labels(plates[0])]
+            self.assertIn("整理进度", texts)
+            self.assertTrue(any(t.endswith("%") for t in texts),
+                            "概览卡缺少完成率数字：%r" % (texts,))
+        finally:
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
+    def test_stats_empty_skips_distribution(self):
+        """空桌面：概览卡说过「没有可统计的项目」就够了，不再摆两张 0% 的表。"""
+        import gui.pages as pages_mod
+        from gui.pages import StatsPage
+        app = self._app()
+        page = None
+        original = pages_mod.scan_desktop
+        pages_mod.scan_desktop = lambda *a, **k: []
+        tops = []
+        app.update_topbar = lambda text, source=None: tops.append(text)
+        try:
+            page = StatsPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            titles = [l.cget("text") for l in self._labels(page.body)]
+            self.assertNotIn("分类分布", titles, "空桌面还画了分类分布表")
+            self.assertNotIn("类型分布", titles, "空桌面还画了类型分布表")
+            self.assertIn("专注与计划", titles, "番茄 / 计划不依赖桌面项，不该被一起砍掉")
+            self.assertEqual(tops, ["暂无桌面项目"])
+        finally:
+            pages_mod.scan_desktop = original
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

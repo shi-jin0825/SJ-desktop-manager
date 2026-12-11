@@ -1084,14 +1084,18 @@ def hline(parent, color, padx=SP["none"], pady=SP["sm"]):
 
 
 def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
-             stretch=False):
+             stretch=False, padx=None):
     """统计占比条：底槽 + 按 ratio 填充的彩色条（自动 pack 到 parent）。
 
     stretch=True 时横向占满剩余空间：窗口拉大，占比条也跟着变长
     （固定宽度的话，大窗口上会缩在左边一小段，显得内容没跟着放大）。
+    padx=None 时取 SP["xs"]（跟在文字后面那段呼吸位）；整条贴着容器左边缘
+    独当一面时传 0，否则会和上方左对齐的标题错开几个像素。
     """
+    if padx is None:
+        padx = SP["xs"]
     wrap = tk.Frame(parent, bg=c["stat_bar_bg"], width=width, height=height)
-    wrap.pack(side=side, padx=SP["xs"], fill="x" if stretch else "",
+    wrap.pack(side=side, padx=padx, fill="x" if stretch else "",
               expand=bool(stretch))
     wrap.pack_propagate(False)
     cv = tk.Canvas(wrap, width=width, height=height, bg=c["stat_bar_bg"],

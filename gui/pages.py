@@ -79,7 +79,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.3"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.4"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -1457,43 +1457,56 @@ class StatsPage(BasePage):
         done = sum(counts.values())
         total = len(items)
 
-        # 概览数字卡片
-        grid = tk.Frame(self.body, bg=c["app_bg"])
-        grid.pack(fill="x")
-        for i in range(4):
-            grid.grid_columnconfigure(i, weight=1)
-        for idx, (num, label) in enumerate(
-                ((total, "桌面项目"), (done, "已归类"),
-                 (total - done, "未归类"), (len(self.cfg.categories), "分类数"))):
-            holder, card = elevation.card(
-                grid, c, level="sm", fill=c["card"], border=c["border"],
-                padx=SP["lg"], pady=SP["md"])
-            # 卡片四周自带一圈阴影余量（elevation.MARGIN），间距交给它，不再叠 SP
-            holder.grid(row=0, column=idx, padx=SP["none"], pady=SP["none"],
-                        sticky="nsew")
-            tk.Label(card, text=str(num), bg=c["card"], fg=c["accent"],
-                     font=font(FS["xl"], "bold")).pack()
-            tk.Label(card, text=label, bg=c["card"], fg=c["text_3"],
-                     font=font(FS["xs"])).pack()
+        # 概览：一张卡把「整理进度」讲完
+        #
+        # 原先是 4 张等分整宽的 KPI 卡（桌面项目 / 已归类 / 未归类 / 分类数）。
+        # 两个问题叠在一起：① grid weight=1 让每张卡各吃 1/4 屏宽，一个两三位
+        # 数飘在 250px 的空卡正中，四周全是死白；② 那 4 个数字下面「分类分布」
+        # 逐行又各说一遍，同一批数据在首屏出现两次，而且 4 个数字权重相等，
+        # 读者不知道先看哪个。
+        #
+        # 改成一张「进度」主卡：完成率是唯一的主角（28pt 强调色 + 进度条），
+        # 分母以小字贴在旁边；分类 / 类型的分项数字只留在下面的条形图里。
+        # 卡片虽然还是整宽，但内容是左对齐的，宽度被进度条吃满，不再有空档。
+        rate = (done / float(total)) if total else 0.0
+        holder, card = elevation.card(
+            self.body, c, level="sm", fill=c["card"], border=c["border"],
+            padx=SP["lg"], pady=SP["md"])
+        holder.pack(fill="x")
+        tk.Label(card, text="整理进度", bg=c["card"], fg=c["text_3"],
+                 font=font(FS["xs"]), anchor="w").pack(fill="x")
+        num_row = tk.Frame(card, bg=c["card"])
+        num_row.pack(fill="x", pady=(SP["none"], SP["sm"]))
+        tk.Label(num_row, text=f"{rate * 100:.0f}%", bg=c["card"],
+                 fg=c["accent"],
+                 font=font(FS["hero"], "bold")).pack(side="left")
+        tk.Label(num_row,
+                 text=(f"桌面共 {total} 项" if total
+                       else "桌面上没有可统计的项目"),
+                 bg=c["card"], fg=c["text_3"], font=font(FS["sm"]),
+                 anchor="w").pack(side="left", padx=(SP["sm"], SP["none"]))
+        bar_row = tk.Frame(card, bg=c["card"])
+        bar_row.pack(fill="x", pady=(SP["none"], SP["xs"]))
+        stat_bar(bar_row, rate, c, width=px(240), stretch=True,
+                 padx=SP["none"])
 
-        # 分类分布
-        self._section("分类分布")
+        # 分类 / 类型分布：空桌面时整块跳过——概览卡已经说过「没有可统计的项目」，
+        # 再摆一张逐行 0 项 · 0% 的表只是把同一句话说了三遍
         if total:
+            # 分类分布
+            self._section("分类分布")
             for cat in self.cfg.categories:
                 n = counts.get(cat, 0)
                 self._row(cat, n, total)
             n = total - done
             if n:
                 self._row("未归类", n, total)
-        else:
-            tk.Label(self.body, text="桌面上没有可统计的项目",
-                     bg=c["app_bg"], fg=c["text_muted"]).pack(anchor="w")
 
-        # 类型分布
-        self._section("类型分布")
-        for kind in ("shortcut", "dir", "file"):
-            n = sum(1 for i in items if i.kind == kind)
-            self._row(KIND_LABEL.get(kind, kind), n, total)
+            # 类型分布
+            self._section("类型分布")
+            for kind in ("shortcut", "dir", "file"):
+                n = sum(1 for i in items if i.kind == kind)
+                self._row(KIND_LABEL.get(kind, kind), n, total)
 
         # 专注与计划：番茄轮数 / 累计专注 / 计划完成率
         self._section("专注与计划")
@@ -1520,7 +1533,8 @@ class StatsPage(BasePage):
             done_plans = sum(1 for p in plans if p.get("done"))
             self._row("计划完成", done_plans, len(plans))
 
-        self.app.update_topbar(f"已归类 {done}/{total} 项", source=self)
+        self.app.update_topbar(f"已归类 {done}/{total} 项" if total
+                               else "暂无桌面项目", source=self)
 
     def _section(self, text):
         c = self.C
