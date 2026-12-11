@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.7"      # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.8"      # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -203,7 +203,7 @@ class CategoryWindow(tk.Toplevel):
         self.frame.grid_columnconfigure(tuple(range(cols)), weight=1)
 
         if not items:
-            tk.Label(self.frame, text="空空如也，右键桌面上的项目可移入此分类",
+            tk.Label(self.frame, text="暂无项目",
                      bg=c["dialog_bg"], fg=c["text_muted"]).grid(
                 row=0, column=0, columnspan=cols, pady=SP["xxl"])
             return
@@ -253,6 +253,9 @@ class BasePage(tk.Frame):
 
     key = "base"
     title = ""
+    # 标题条第二行只写实时数据（共 24 项 / 3 个待办），由 refresh 调
+    # update_topbar 写入。页面不再用一句话介绍自己是干什么的：功能就摆在
+    # 页面上，多一行小字解释只会让界面读起来像说明书。
     subtitle = ""
 
     def __init__(self, master, app):
@@ -409,7 +412,6 @@ class BasePage(tk.Frame):
 class DesktopPage(BasePage):
     key = "home"
     title = "桌面首页"
-    subtitle = "像手机桌面一样管理你的桌面图标"
 
     # 上一轮布局算出的画布宽度：换主题重建外壳时几何还没落实，靠它先把
     # 磁贴尺寸定准，避免首帧按基准尺寸画大了再缩回去（见 _first_paint）
@@ -917,8 +919,8 @@ class DesktopPage(BasePage):
         else:
             unresolved = getattr(self.cfg, "unresolved_count", 0)
             suffix = (f" · ⚠ {unresolved} 项待重新关联" if unresolved else "")
-            self.app.update_topbar(self.subtitle + f" · 共 {len(self.items)} 项"
-                                   + suffix, source=self)
+            self.app.update_topbar(f"共 {len(self.items)} 项" + suffix,
+                                   source=self)
             # 回写侧栏「已归类 N 项」，与首页磁贴、分类弹窗保持一致
             refresh_sidebar = getattr(self.app, "refresh_sidebar_count", None)
             if refresh_sidebar is not None:
@@ -1251,7 +1253,7 @@ class DesktopPage(BasePage):
         win.resizable(False, False)
         win.grab_set()
 
-        dialog_header(win, c, "管理分类", "分类列表（括号内为项目数）")
+        dialog_header(win, c, "管理分类")
         top = tk.Frame(win, bg=c["dialog_bg"])
         top.pack(fill="both", expand=True, padx=SP["xl"],
                  pady=(SP["xs"], SP["none"]))
@@ -1367,7 +1369,6 @@ def thumb_candidate(items, plate: str, size: int):
 class CategoriesPage(BasePage):
     key = "categories"
     title = "分类管理"
-    subtitle = "新建、重命名、删除分类，并查看每个分类里的内容"
 
     def _build(self):
         c = self.C
@@ -1386,8 +1387,7 @@ class CategoriesPage(BasePage):
             item.category = self.cfg.get_category(item.path, item.name)
 
         if not self.cfg.categories:
-            tk.Label(self.body, text="还没有分类，点上方工具栏的「📁 新建分类」"
-                                     "创建第一个",
+            tk.Label(self.body, text="暂无分类",
                      bg=c["app_bg"], fg=c["text_muted"],
                      font=font(FS["sm"])).pack(pady=SP["xxl"])
             self.app.update_topbar("暂无分类", source=self)
@@ -1522,7 +1522,6 @@ def _shares(values, total):
 class StatsPage(BasePage):
     key = "stats"
     title = "数据统计"
-    subtitle = "桌面整理情况的概览"
 
     # 名称列上限（约 8 个汉字）：分类名是用户自己起的，长的能写一整句。
     # 不封顶的话一个长名会把轨道推到屏幕中间，十几行的条全都不一样长。
@@ -1583,13 +1582,14 @@ class StatsPage(BasePage):
         # 28pt 与 11pt 的 descent 不一样，直接 side="left" 是「垂直居中」：
         # 小字会浮在大字基线上方 9px。按 ascent 之差补 padding 才落在同一条线
         lift = max(0, f_hero.metrics("ascent") - f_sm.metrics("ascent"))
-        tk.Label(num_row, text=f"{rate * 100:.0f}%", bg=c["card"],
+        tk.Label(num_row, text=(f"{rate * 100:.0f}%" if total else "—"),
+                 bg=c["card"],
                  fg=c["accent"] if total else c["text_3"],
                  font=font(FS["hero"], "bold"),
                  anchor="w").pack(side="left", anchor="n")
         tk.Label(num_row,
                  text=(f"已归类 {done} / {total} 项" if total
-                       else "桌面是空的"),
+                       else "桌面暂无项目"),
                  bg=c["card"], fg=c["text_3"], font=font(FS["sm"]),
                  anchor="w").pack(side="left", anchor="n",
                                   padx=(SP["sm"], SP["none"]), pady=(lift, 0))
@@ -1604,12 +1604,8 @@ class StatsPage(BasePage):
             stat_bar(bar_row, rate, c, width=px(240), stretch=True,
                      padx=SP["none"], animate=self._animated(),
                      anim_sink=self._bars)
-        else:
-            # 0 项时不留一条空槽：一条纯灰的槽说明不了任何事，只会让人以为
-            # 进度条没加载出来
-            tk.Label(card, text="放点东西到桌面，这里就有内容了",
-                     bg=c["card"], fg=c["text_muted"], font=font(FS["sm"]),
-                     anchor="w").pack(fill="x", pady=(SP["none"], SP["xs"]))
+        # 0 项时不再补一句「放点东西到桌面…」：紧接着的分布区本来就会为空，
+        # 概览卡已经把「桌面暂无项目」说清楚了，再写一行反而像引导文案。
 
         # 先把数据算清楚，再定列宽：0 项的分类不会出现在行里（折成脚注），
         # 若还按它的名字去撑名称列，一条从没显示过的长名字就能推歪整页
@@ -1693,7 +1689,7 @@ class StatsPage(BasePage):
         if metrics:
             self._metrics(metrics)
         else:
-            self._hint("clock", "还没有专注记录 · 到时间管理开始第一轮")
+            self._hint("clock", "暂无专注记录")
 
         # 滚动到底别再贴着窗口下沿收尾（原来只剩 8px）
         tk.Frame(self.body, height=SP["lg"], bg=c["app_bg"]).pack(fill="x")
@@ -1825,8 +1821,7 @@ class CountdownDialog(tk.Toplevel):
         self.transient(master)
         self.grab_set()
 
-        dialog_header(self, c, self.title(),
-                      "设定一个重要的日子，墨墨会一直帮你数着")
+        dialog_header(self, c, self.title())
 
         form = tk.Frame(self, bg=c["dialog_bg"])
         form.pack(fill="x", padx=SP["xl"])
@@ -2008,8 +2003,7 @@ class PlanDialog(tk.Toplevel):
         self.transient(master)
         self.grab_set()
 
-        dialog_header(self, c, self.title(),
-                      "给自己排一件事：定个日子，做完打个勾")
+        dialog_header(self, c, self.title())
 
         form = tk.Frame(self, bg=c["dialog_bg"])
         form.pack(fill="x", padx=SP["xl"])
@@ -2201,8 +2195,7 @@ class PomodoroDialog(tk.Toplevel):
         self.configure(bg=c["dialog_bg"])
         self.resizable(False, False)
 
-        dialog_header(self, c, "🍅 自定义番茄钟",
-                      "选好时长后墨墨会捧着书陪你，头顶显示剩余时间")
+        dialog_header(self, c, "🍅 自定义番茄钟")
 
         grid = tk.Frame(self, bg=c["dialog_bg"])
         grid.pack(fill="x", padx=SP["xl"], pady=(SP["lg"], SP["sm"]))
@@ -2316,8 +2309,7 @@ class HotkeyDialog(tk.Toplevel):
         self.configure(bg=c["dialog_bg"])
         self.resizable(False, False)
 
-        dialog_header(self, c, "⌨ 自定义全局热键",
-                      "直接按下你想要的组合键（例如 Ctrl+Alt+M）")
+        dialog_header(self, c, "⌨ 自定义全局热键")
 
         self.var = tk.StringVar(value=hotkey.combo_text(self.mod, self.vk))
         tk.Label(self, textvariable=self.var,
@@ -2397,8 +2389,7 @@ class AIChatDialog(tk.Toplevel):
         self.configure(bg=c["dialog_bg"])
         self.minsize(px(360), px(420))
 
-        dialog_header(self, c, "🤖 墨墨 AI 助手",
-                      "有问题尽管问，墨墨帮你想想～")
+        dialog_header(self, c, "🤖 墨墨 AI 助手")
 
         # ---- 聊天区（可滚动气泡画布）----
         self._chat_scroll = ScrolledFrame(self, c, padx=SP["lg"],
@@ -2499,7 +2490,6 @@ class AIChatDialog(tk.Toplevel):
 class CountdownPage(BasePage):
     key = "countdowns"            # 历史遗留 key，改名后不动（config 兼容）
     title = "时间管理"
-    subtitle = "日程计划 + 倒数日：安排要做的事，记住重要的日子"
     REFRESH_MS = 60000        # 每分钟刷新一次，过零点后自动更新
 
     def __init__(self, master, app):
@@ -2609,13 +2599,13 @@ class CountdownPage(BasePage):
                  fg=c["sidebar_muted"], font=font(FS["sm"], "bold"),
                  anchor="w").pack(side="left")
         if plans:
-            tk.Label(head, text="按住卡片可拖动排序", bg=c["app_bg"],
-                     fg=c["sidebar_muted"], font=font(FS["xs"])).pack(
+            tk.Label(head, text="可拖动排序", bg=c["app_bg"],
+                     fg=c["text_3"], font=font(FS["xs"])).pack(
                 side="right")
         if not plans:
-            tk.Label(self.body, text="还没有计划 · 点上方「新建计划」排第一件事",
-                     bg=c["app_bg"], fg=c["sidebar_muted"],
-                     font=font(FS["xs"])).pack(anchor="w",
+            tk.Label(self.body, text="暂无计划",
+                     bg=c["app_bg"], fg=c["text_muted"],
+                     font=font(FS["sm"])).pack(anchor="w",
                                                pady=(SP["none"], SP["sm"]))
             return
         for item in plans:
@@ -2661,6 +2651,12 @@ class CountdownPage(BasePage):
             w.bind("<Button-1>", lambda e, p=pid: self._drag_start(e, p))
             w.bind("<B1-Motion>", lambda e, p=pid: self._drag_move(e, p))
             w.bind("<ButtonRelease-1>", lambda e, p=pid: self._drag_drop(e, p))
+        # 抓手光标：拖拽提示写在鼠标指针上，不占版面
+        for w in (holder, card, mid) + tuple(mid.winfo_children()):
+            try:
+                w.configure(cursor="fleur")
+            except tk.TclError:
+                pass
 
         acts = (("编辑", lambda pid=pid: self._edit_plan(pid)),
                 ("删除", lambda pid=pid: self._delete_plan(pid), "danger"))
@@ -2777,10 +2773,9 @@ class CountdownPage(BasePage):
         c = self.C
         self._section_title("⏳ 倒数日")
         if not items:
-            tk.Label(self.body, text="还没有倒数日 · 点上方「新建倒计时」"
-                                     "记住一个重要的日子",
-                     bg=c["app_bg"], fg=c["sidebar_muted"],
-                     font=font(FS["xs"])).pack(anchor="w",
+            tk.Label(self.body, text="暂无倒数日",
+                     bg=c["app_bg"], fg=c["text_muted"],
+                     font=font(FS["sm"])).pack(anchor="w",
                                                pady=(SP["none"], SP["sm"]))
             return
 
@@ -2957,67 +2952,44 @@ class CountdownPage(BasePage):
 class SettingsPage(BasePage):
     key = "settings"
     title = "设置"
-    subtitle = "外观、桌面宠物与侧边栏"
 
     def _build(self):
         c = self.C
         self.body = self._scroll_body(pady=SP["md"]).body
 
-        self._section("外观主题")
+        self._section("外观")
         self.var = tk.StringVar(value=self.app.theme_name)
+        cell = self._setting("主题")
         for key in ("light", "dark"):
-            RoundedRadio(self.body, c, text=THEME_NAMES[key], value=key,
+            RoundedRadio(cell, c, text=THEME_NAMES[key], value=key,
                          variable=self.var, command=self._pick_theme,
-                         bg=c["app_bg"]).pack(anchor="w", pady=SP["xs"])
-        chips = tk.Frame(self.body, bg=c["app_bg"])
-        chips.pack(anchor="w", pady=SP["sm"])
-        # 色板按新令牌取：旧写法里「磁贴」和「卡片」指向同一个白，四块有两块重样；
-        # 「选中」取 accent_soft（侧栏当前项、统计底槽都在用），比 subtle 更看得出色相
-        for name, key in (("背景", "canvas"), ("卡片", "card"),
-                          ("选中", "accent_soft"), ("强调", "accent")):
-            # 色板上的文字要跟着底色走：强调块是深底，必须用 accent_fg
-            # （text_1 压在上面只有 2.93:1，等于看不清）
-            tk.Label(chips, text=name, width=6, font=font(FS["xs"]),
-                     bg=c[key], fg=c["accent_fg"] if key == "accent" else c["text_1"],
-                     padx=SP["xs"], pady=SP["sm"]).pack(side="left", padx=SP["xs"])
-        tk.Label(self.body, text="顶栏右上角的月亮 / 太阳按钮可以随手切换；"
-                                 "键盘上按 Ctrl+Shift+D 也能切（立即生效并记住）。",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(anchor="w", pady=(SP["sm"], SP["none"]))
+                         bg=c["app_bg"]).pack(side="left",
+                                              padx=(SP["none"], SP["lg"]))
 
-        self._section("首页磁贴尺寸")
-        tile_row = tk.Frame(self.body, bg=c["app_bg"])
-        tile_row.pack(anchor="w", pady=SP["xs"])
         self._tile_var = tk.StringVar(
             value=str(self.cfg.get_setting("tile_size", "auto") or "auto"))
-        for val, text in (("auto", "随窗口自适应"), ("small", "小"),
+        cell = self._setting("磁贴")
+        for val, text in (("auto", "自适应"), ("small", "小"),
                           ("normal", "标准"), ("large", "大")):
-            RoundedRadio(tile_row, c, text=text, value=val,
+            RoundedRadio(cell, c, text=text, value=val,
                          variable=self._tile_var,
                          command=self._pick_tile_size,
-                         bg=c["app_bg"]).pack(
-                side="left", padx=(SP["none"], SP["lg"]))
-        tk.Label(self.body, text="自适应：窗口拉大时磁贴跟着变大（图标、"
-                                 "文件夹预览、文字一同比放大）；"
-                                 "也可以固定成小 / 标准 / 大。",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(anchor="w")
+                         bg=c["app_bg"]).pack(side="left",
+                                              padx=(SP["none"], SP["lg"]))
+
+        cell = self._setting("侧边栏")
+        ModernButton(cell, text="折叠 / 展开", command=self.app.toggle_sidebar,
+                     c=c, icon="collapse").pack(side="left")
 
         self._section("桌面宠物")
-        pet_row = tk.Frame(self.body, bg=c["app_bg"])
-        pet_row.pack(anchor="w", pady=SP["xs"])
+        cell = self._setting("宠物")
         pet_text = "收起宠物" if self.app.pet_active() else "召唤宠物"
         self._pet_btn = ModernButton(
-            pet_row, text=pet_text, command=lambda: self._pet(self._pet_btn),
+            cell, text=pet_text, command=lambda: self._pet(self._pet_btn),
             c=c, icon="pet", primary=not self.app.pet_active())
         self._pet_btn.pack(side="left")
-        tk.Label(pet_row, text="墨墨会悬浮在桌面上：可拖拽抛掷（重力弹跳）、"
-                               "点击摸头会开心",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left", padx=SP["md"])
 
-        pomo_row = tk.Frame(self.body, bg=c["app_bg"])
-        pomo_row.pack(anchor="w", pady=SP["xs"])
+        cell = self._setting("番茄钟")
         running = bool(self.app.pomodoro)
         pomo_text = "结束番茄钟" if running else "开始番茄钟"
         spin_kw = dict(font=font(FS["sm"]), width=4, justify="center",
@@ -3028,129 +3000,137 @@ class SettingsPage(BasePage):
                        highlightbackground=c["divider"],
                        highlightcolor=c["accent"])
         self.var_pomo = tk.IntVar(value=self.app.pomo_minutes)
+        self.var_pomo_break = tk.IntVar(value=self.app.pomo_break)
+        unit_kw = dict(bg=c["app_bg"], fg=c["text_3"], font=font(FS["sm"]))
         if not running:
-            self.spin_pomo = tk.Spinbox(pomo_row, from_=self.app.POMO_MIN,
+            tk.Label(cell, text="专注", **unit_kw).pack(
+                side="left", padx=(SP["none"], SP["xs"]))
+            self.spin_pomo = tk.Spinbox(cell, from_=self.app.POMO_MIN,
                                         to=self.app.POMO_MAX,
                                         textvariable=self.var_pomo, **spin_kw)
             self.spin_pomo.pack(side="left")
-            tk.Label(pomo_row, text="分钟", bg=c["app_bg"], fg=c["text"],
-                     font=font(FS["xs"])).pack(side="left", padx=(SP["xs"], SP["sm"]))
-        ModernButton(pomo_row, text=pomo_text, command=self._toggle_pomodoro,
-                     c=c, icon="clock", primary=not running).pack(side="left")
-        self.var_pomo_break = tk.IntVar(value=self.app.pomo_break)
-        if not running:
+            tk.Label(cell, text="分钟", **unit_kw).pack(
+                side="left", padx=(SP["xs"], SP["lg"]))
+            tk.Label(cell, text="休息", **unit_kw).pack(
+                side="left", padx=(SP["none"], SP["xs"]))
             self.spin_pomo_break = tk.Spinbox(
-                pomo_row, from_=self.app.POMO_MIN, to=self.app.POMO_MAX,
+                cell, from_=self.app.POMO_MIN, to=self.app.POMO_MAX,
                 textvariable=self.var_pomo_break, **spin_kw)
-            self.spin_pomo_break.pack(side="left", padx=(SP["md"], SP["none"]))
-            tk.Label(pomo_row, text="分钟休息", bg=c["app_bg"],
-                     fg=c["text"], font=font(FS["xs"])).pack(
-                side="left", padx=(SP["xs"], SP["xs"]))
-        tk.Label(pomo_row,
-                 text=("专注结束后墨墨会收起倒计时、提醒你休息"
-                       if running else
-                       "自定义专注时长：开启后墨墨捧书陪你，头顶倒计时"),
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left", padx=SP["md"])
+            self.spin_pomo_break.pack(side="left")
+            tk.Label(cell, text="分钟", **unit_kw).pack(
+                side="left", padx=(SP["xs"], SP["lg"]))
+        ModernButton(cell, text=pomo_text, command=self._toggle_pomodoro,
+                     c=c, icon="clock", primary=not running).pack(side="left")
 
-        monitor_row = tk.Frame(self.body, bg=c["app_bg"])
-        monitor_row.pack(anchor="w", pady=SP["xs"])
+        cell = self._setting("联动")
         self._monitor_var = tk.BooleanVar(
             value=bool(self.app.cfg.get_setting("pet_monitor", True)))
-        RoundedCheck(monitor_row, c,
-                     text="系统状态联动（CPU 高冒汗 / 内存不足疲惫 / 网速快奔跑）",
+        RoundedCheck(cell, c, text="CPU / 内存 / 网速",
                      variable=self._monitor_var, command=self._toggle_monitor,
                      bg=c["app_bg"]).pack(side="left")
 
-        self._section("全局热键")
-        hk_top = tk.Frame(self.body, bg=c["app_bg"])
-        hk_top.pack(anchor="w", pady=SP["xs"])
+        self._section("快捷键")
+        cell = self._setting("全局热键")
         self._hk_var = tk.BooleanVar(
             value=bool(self.app.cfg.get_setting("hotkey_enabled", True)))
-        RoundedCheck(hk_top, c, text="启用全局热键（窗口隐藏时也能一键呼出）",
+        enabled = self._hk_var.get()
+        RoundedCheck(cell, c, text="启用",
                      variable=self._hk_var, command=self._toggle_hotkey,
-                     bg=c["app_bg"]).pack(side="left")
-
-        hk_row = tk.Frame(self.body, bg=c["app_bg"])
-        hk_row.pack(anchor="w", pady=SP["xs"])
-        tk.Label(hk_row, text="当前：", bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left")
-        tk.Label(hk_row, text=self.app.hotkey_text(), bg=c["app_bg"],
-                 fg=c["accent"], font=font(FS["sm"], "bold")).pack(
+                     bg=c["app_bg"]).pack(side="left",
+                                          padx=(SP["none"], SP["md"]))
+        tk.Label(cell, text=self.app.hotkey_text(), bg=c["app_bg"],
+                 fg=c["accent"] if enabled else c["text_3"],
+                 font=font(FS["sm"], "bold")).pack(
             side="left", padx=(SP["none"], SP["md"]))
-        ModernButton(hk_row, text="修改快捷键", command=self._pick_hotkey,
-                     c=c, icon="gear", primary=True).pack(side="left",
-                                                          padx=(SP["none"], SP["sm"]))
-        ModernButton(hk_row, text="恢复默认", command=self._reset_hotkey,
+        ModernButton(cell, text="修改", command=self._pick_hotkey,
+                     c=c, icon="gear", primary=True).pack(
+            side="left", padx=(SP["none"], SP["sm"]))
+        ModernButton(cell, text="恢复默认", command=self._reset_hotkey,
                      c=c, icon="refresh").pack(side="left")
 
-        state = "按一下就唤出 / 隐藏主界面，不用再去任务栏找"
+        # 只有真出问题时才多一行：被占用 / 注册失败。正常状态不再写
+        # 「按一下就唤出主界面」这种用小字解释功能的话。
+        state = ""
         if getattr(self.app, "hk_auto", ""):
-            state = "⚠ " + self.app.hk_auto + "（可在上面手动改）"
-        elif self._hk_var.get() and self.app.hk.error:
-            state = f"⚠ 注册失败：{self.app.hk.error}，请换一个组合试试"
-        elif not self._hk_var.get():
-            state = "已关闭：只能通过任务栏图标打开主界面"
-        tk.Label(self.body, text=state, bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"]), anchor="w",
-                 justify="left").pack(fill="x", pady=(SP["xs"], SP["none"]))
-
-        self._section("侧边栏")
-        sb_row = tk.Frame(self.body, bg=c["app_bg"])
-        sb_row.pack(anchor="w", pady=SP["xs"])
-        ModernButton(sb_row, text="折叠 / 展开", command=self.app.toggle_sidebar,
-                     c=c, icon="collapse").pack(side="left")
-        tk.Label(sb_row, text="折叠后只显示图标，状态会自动记住",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left", padx=SP["md"])
+            state = "⚠ " + self.app.hk_auto
+        elif self._hk_var.get() and getattr(self.app.hk, "error", None):
+            state = f"⚠ 注册失败：{self.app.hk.error}"
+        if state:
+            self._note(state, warn=True)
 
         self._section("AI 助手")
-        ai_row = tk.Frame(self.body, bg=c["app_bg"])
-        ai_row.pack(anchor="w", pady=SP["xs"])
-        ModernButton(ai_row, text="打开对话", command=self._open_ai_chat,
+        cell = self._setting("墨墨")
+        ModernButton(cell, text="打开对话", command=self._open_ai_chat,
                      c=c, icon="search", primary=True).pack(side="left")
-        tk.Label(ai_row, text="跟墨墨聊天，接入智谱 GLM（免费模型 glm-4-flash）",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"])).pack(side="left", padx=SP["md"])
 
         self._section("数据管理")
-        data_row = tk.Frame(self.body, bg=c["app_bg"])
-        data_row.pack(anchor="w", pady=SP["xs"])
-        ModernButton(data_row, text="导出配置", command=self._export_config,
+        cell = self._setting("配置文件")
+        ModernButton(cell, text="导出", command=self._export_config,
                      c=c, icon="folder").pack(side="left",
                                               padx=(SP["none"], SP["sm"]))
-        ModernButton(data_row, text="导入配置", command=self._import_config,
+        ModernButton(cell, text="导入", command=self._import_config,
                      c=c, icon="refresh").pack(side="left",
                                                padx=(SP["none"], SP["sm"]))
-        ModernButton(data_row, text="清理配置", command=self._clean_config,
-                     c=c, icon="close").pack(side="left")
-        tk.Label(self.body,
-                 text="配置 = 分类 / 计划 / 倒计时 / 主题 / 番茄钟设置。\n"
-                      "清理前会自动备份为 config.json.bak；导入会先校验格式。",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"]), justify="left",
-                 anchor="w").pack(anchor="w")
+        ModernButton(cell, text="清理", command=self._clean_config,
+                     c=c, icon="close", danger=True).pack(side="left")
         # 上次启动的配置读取结果（顶栏那条提示的详情版，默认不显示）
         cfg_status = (getattr(self.cfg, "status_note", "")
                       if getattr(self.cfg, "load_status", "")
                       else getattr(self.cfg, "load_note", ""))
         if cfg_status:
-            tk.Label(self.body, text="⚠ " + cfg_status,
-                     bg=c["app_bg"], fg=c["warn"],
-                     font=font(FS["xs"]), justify="left",
-                     anchor="w", wraplength=520).pack(anchor="w",
-                                                      pady=(SP["sm"], SP["none"]))
+            self._note("⚠ " + cfg_status, warn=True)
 
         self._section("关于")
-        tk.Label(self.body,
-                 text=f"墨墨桌面管理助手 {APP_VERSION}\n"
-                      "纯 Python 标准库实现（tkinter），无需任何第三方依赖。",
-                 bg=c["app_bg"], fg=c["sidebar_muted"],
-                 font=font(FS["xs"]), justify="left",
-                 anchor="w").pack(anchor="w")
+        tk.Label(self.body, text=f"墨墨桌面管理助手 {APP_VERSION}",
+                 bg=c["app_bg"], fg=c["text_3"],
+                 font=font(FS["sm"]), anchor="w").pack(anchor="w")
 
-        self.app.update_topbar(f"当前主题：{THEME_NAMES[self.app.theme_name]}",
+    def on_show(self):
+        """切回本页时刷新标题条的状态：构造期的写入会被「换页清空」吃掉。"""
+        self.app.update_topbar(f"主题 · {THEME_NAMES[self.app.theme_name]}",
                                source=self)
+
+    # ---- 设置行 ----
+    # 以前每一项都是「小标题 / 一排控件 / 一段小字说明」三件套，说明越写
+    # 越长（磁贴尺寸那段 47 个字），整页读起来像产品文档。现在改成左名字
+    # 右控件：这一行改的是什么、能改成什么样，控件本身就说完了。
+    ROW_LABEL_W = px(72)
+
+    def _setting(self, label):
+        """一行设置：左列固定宽度的名字 + 右列控件容器（返回容器）。"""
+        c = self.C
+        row = tk.Frame(self.body, bg=c["app_bg"])
+        row.pack(fill="x", pady=SP["sm"])
+        row.grid_columnconfigure(0, minsize=self.ROW_LABEL_W)
+        row.grid_columnconfigure(1, weight=1)
+        tk.Label(row, text=label, bg=c["app_bg"], fg=c["text_3"],
+                 font=font(FS["sm"]), anchor="w").grid(
+            row=0, column=0, sticky="w")
+        cell = tk.Frame(row, bg=c["app_bg"])
+        cell.grid(row=0, column=1, sticky="w")
+        return cell
+
+    def _note(self, text, warn=False):
+        """异常提示：只在真出问题时出现，不留常驻说明位。
+
+        与控件列左对齐（缩进一整列名字），读起来是「这一项的补充」，
+        而不是又一段独立文案。宽度跟着页面走，窄窗下自动折行。
+        """
+        c = self.C
+        lab = tk.Label(self.body, text=text, bg=c["app_bg"],
+                       fg=c["warn"] if warn else c["text_3"],
+                       font=font(FS["sm"]), justify="left", anchor="w")
+        lab.pack(fill="x", padx=(self.ROW_LABEL_W, SP["none"]),
+                 pady=(SP["none"], SP["xs"]))
+
+        def rewrap(event):
+            try:
+                lab.configure(wraplength=max(px(160), event.width - px(8)))
+            except tk.TclError:
+                pass
+
+        lab.bind("<Configure>", rewrap)
+        return lab
 
     # ---- 数据管理：导出 / 导入 / 清理 ----
     def _export_config(self):
@@ -3218,8 +3198,8 @@ class SettingsPage(BasePage):
     def _section(self, text):
         c = self.C
         tk.Label(self.body, text=text, bg=c["app_bg"], fg=c["text"],
-                 font=font(FS["sm"], "bold"), anchor="w").pack(
-            fill="x", pady=(SP["lg"], SP["xs"]))
+                 font=font(FS["md"], "bold"), anchor="w").pack(
+            fill="x", pady=(SP["xl"], SP["xs"]))
         hline(self.body, c["divider"], pady=(SP["none"], SP["sm"]))
 
     def _open_ai_chat(self):

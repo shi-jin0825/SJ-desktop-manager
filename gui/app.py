@@ -41,7 +41,10 @@ MIN_W, MIN_H = px(560), px(420)   # 能缩到的最小尺寸（和普通软件�
 # 窄到这个宽度就自动收起侧边栏，把宽度让给内容区：阈值取「内容区至少还剩
 # MIN_W」——栏加宽后 780 会留下过窄的内容区，反而不如收起侧栏。
 AUTO_COLLAPSE_W = MIN_W + SIDEBAR_W
-NARROW_W = px(700)                # 再窄就藏起标题条里的副标题
+# 再窄就藏起标题条里的状态文字。这里不能用 px()：它比较的是
+# winfo_width()（物理像素），而 px(700) 在 200% 缩放下是 1400，
+# 1280 的窗口会永远显示不出副标题（实测就是这样丢的）。
+NARROW_W = 700
 
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "assets")
@@ -147,11 +150,20 @@ class App(tk.Tk):
         self.after_idle(self._relayout_nav_if_needed)
 
     def _update_topbar_density(self):
-        """很窄的窗口里藏起副标题，保住主标题不被挤出标题条。"""
+        """副标题只在有内容时显示，很窄的窗口里也藏起来。
+
+        副标题现在只承担「这一页的实时数据」（共 24 项 / 3 个待办），
+        不再写「像手机桌面一样管理你的图标」这类功能说明——页面自己是
+        能看懂的，不需要额外一行小字解释。没有数据可写就整条不占位。
+        """
         sub = getattr(self, "page_sub", None)
         if sub is None:
             return
-        if self.winfo_width() < NARROW_W:
+        try:
+            text = sub.cget("text")
+        except tk.TclError:            # 换主题时这套外壳正在销毁
+            return
+        if not text or self.winfo_width() < NARROW_W:
             sub.pack_forget()
         else:
             try:
@@ -818,6 +830,17 @@ class App(tk.Tk):
         self.current_key = key
         page_cls = PAGE_BY_KEY[key]
 
+        # 先清掉上一页的状态文字：副标题位只放当前页的实时数据，
+        # 页面在构造 / refresh 里会自己写回来（update_topbar）。
+        # 不清的话，没有状态可写的页面会留着上一页的「共 24 项」。
+        sub = getattr(self, "page_sub", None)
+        if sub is not None:
+            try:
+                sub.config(text="")
+                sub.pack_forget()
+            except tk.TclError:
+                pass
+
         pages = getattr(self, "_pages", None)
         if pages is None:
             pages = self._pages = {}
@@ -858,7 +881,10 @@ class App(tk.Tk):
         page.pack(fill="both", expand=True)
         self.current_page = page
         self.page_title.config(text=page_cls.title)
-        self.page_sub.config(text=page_cls.subtitle)
+        # 页面没有 subtitle 时保留它自己在构造期写进去的实时数据
+        if page_cls.subtitle:
+            self.page_sub.config(text=page_cls.subtitle)
+            self._update_topbar_density()
 
         # 侧边栏只更新高亮（不再整体销毁重建，搜索框焦点得以保留）
         if getattr(self, "_nav_frame", None) is not None:
