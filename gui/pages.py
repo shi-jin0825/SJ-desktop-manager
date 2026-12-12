@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.27"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.28"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -473,6 +473,11 @@ class DesktopPage(BasePage):
         # 名字行高：磁贴内容要按它垂直居中（_apply_metrics 会换成真实行高，
         # 这里只是首帧、宽度还没量出来时的兜底）
         self.tile_line = px(12)
+        # 分类标签行（只在搜索结果里出现）：字号比名字低一档，行高同样要
+        # 真实值参与垂直居中，否则小磁贴上标签会被挤出底边
+        self.tile_tag_font = 9
+        self.tile_tag_line = px(11)
+        self._tag_font_obj = None
         self.selected = set()      # 多选：存桌面项路径
         self._anchor = None        # Shift 连选的起点
         self._undo_stack = UndoStack(UNDO_DEPTH)   # 最近几步整理（可连续撤销）
@@ -819,6 +824,11 @@ class DesktopPage(BasePage):
         # 放大，估一个 1.35 倍会在高分屏上把文字顶出磁贴底边
         self.tile_line = tkfont.Font(
             font=font(self.tile_font)).metrics("linespace")
+        # 分类标签比名字低一档，但最小 9pt（再小在高分屏上读不出来）。
+        # 字体对象存下来：搜索态一次要画几十个磁贴，每个都新建 Font 太浪费
+        self.tile_tag_font = max(9, self.tile_font - 1)
+        self._tag_font_obj = tkfont.Font(font=font(self.tile_tag_font))
+        self.tile_tag_line = self._tag_font_obj.metrics("linespace")
 
     def _configure_columns(self, cols: int):
         """列宽固定成「槽位宽」，多出来的宽度交给两侧占位列吸收。
@@ -892,8 +902,9 @@ class DesktopPage(BasePage):
 
         # 全局搜索：按名称 / 分类过滤（搜索时不重新扫描桌面，避免卡顿）
         query = (getattr(self.app, "query", "") or "").strip().lower()
+        search_mode = bool(query)
         items = self.items
-        if query:
+        if search_mode:
             items = [i for i in items
                      if query in (i.name or "").lower()
                      or query in (i.display_name or "").lower()
@@ -902,9 +913,18 @@ class DesktopPage(BasePage):
         self._visible_items = items
         # 分类计数的唯一事实来源（对当前可见 items 统计，搜索时随之收窄）
         counts = self.cfg.category_counts(items)
-        categories = [cat for cat in self.cfg.categories
-                      if not query or query in cat.lower()
-                      or counts.get(cat, 0) > 0]
+        if search_mode:
+            # 搜索态的分类卡只是「你搜的是分类名」的结果：以前还按
+            # counts > 0 保留，于是搜一个文件名会剩下「工具 (1)」，
+            # 点进去却是 13 项——数字对不上，而且真正的文件根本不出现。
+            # 现在卡片只认名字匹配，计数用全量（与点进去看到的一致）。
+            all_counts = self.cfg.category_counts(self.items)
+            categories = [cat for cat in self.cfg.categories
+                          if query in cat.lower()]
+        else:
+            # 平时全部分类都要在：空分类也得看得见，否则新建完找不到入口
+            all_counts = counts
+            categories = list(self.cfg.categories)
 
         w = self.canvas.winfo_width()
         if w > 1:
@@ -912,7 +932,11 @@ class DesktopPage(BasePage):
             self.cols, tile_w = self._plan(w)
             self._apply_metrics(tile_w)
 
-        total = len(categories) + sum(1 for i in items if not i.category)
+        # 搜索态把匹配项（含已归类的）全部平铺：搜索的目的就是「直接找到它」，
+        # 只画分类卡等于让人再点一层进去翻
+        drawn = len(items) if search_mode \
+            else sum(1 for i in items if not i.category)
+        total = len(categories) + drawn
         # 排不满一行时按实际个数排：列数就是磁贴数，整块由两侧占位列居中，
         # 不会出现「4 列只放 3 个、右边空一列」的偏左
         cols = self.cols
@@ -934,22 +958,31 @@ class DesktopPage(BasePage):
 
         idx = 0
         for cat in categories:
-            count = counts.get(cat, 0)
+            count = all_counts.get(cat, 0)
             row, col = self._cell(idx, layout_cols, total)
             self._make_folder_tile(row, col, cat, count)
             idx += 1
         for item in items:
-            if not item.category:
-                row, col = self._cell(idx, layout_cols, total)
-                self._make_item_tile(row, col, item)
-                idx += 1
+            if item.category and not search_mode:
+                continue
+            row, col = self._cell(idx, layout_cols, total)
+            # 搜索态标出归属：这些项平时藏在分类卡里，不标就不知道它为什么
+            # 不出现在首页；未分类项没有归属可标
+            self._make_item_tile(row, col, item,
+                                 tag=item.category if search_mode else "")
+            idx += 1
         self._on_grid_configure()
         # 网格已经出来了，再慢慢补图标（用户先看到内容，不会干等）
         if self._icon_queue and self._icon_job is None:
             self._icon_job = self.after(30, self._pump_icons)
-        if query:
-            self.app.update_topbar(f"搜索「{self.app.query}」· {total} 个结果"
-                                   f"（共 {len(self.items)} 项）", source=self)
+        if search_mode:
+            # 分开数：以前 total 含分类卡，「15 个结果」看不出是 14 个文件
+            # 还是 1 张卡，也没说这些项平时藏在分类里
+            parts = [f"匹配 {len(items)} 项"]
+            if categories:
+                parts.append(f"{len(categories)} 个分类")
+            self.app.update_topbar(f"搜索「{self.app.query}」· "
+                                   + " · ".join(parts), source=self)
         else:
             unresolved = getattr(self.cfg, "unresolved_count", 0)
             suffix = (f" · ⚠ {unresolved} 项待重新关联" if unresolved else "")
@@ -1124,7 +1157,12 @@ class DesktopPage(BasePage):
                          r=ICON_SLOT_R, fill=c["subtle"],
                          outline=c["subtle"])
 
-    def _make_item_tile(self, row, col, item):
+    def _make_item_tile(self, row, col, item, tag=""):
+        """tag：搜索态在名字下方标出所属分类。
+
+        平时不传——首页的未分类项本来就没有归属可标，多一行只会把磁贴
+        撑满；搜索时它才是关键信息（「这个文件为什么平时看不见」）。
+        """
         c = self.C
         slot = self._slot(row, col)
         shadow = self._shadow(slot)
@@ -1150,11 +1188,25 @@ class DesktopPage(BasePage):
         p = TILE_PADX
         cx = p + self.tile_w // 2
         gap = SP["xs"]
-        # 垂直居中按「图标槽 + 名字行」算，不是按图标本体：槽比图标高，
-        # 沿用 icon_size 会让整块内容悄悄偏下、底部挤
+        # 垂直居中按「图标槽 + 名字行（+ 分类标签行）」算，不是按图标本体：
+        # 槽比图标高，沿用 icon_size 会让整块内容悄悄偏下、底部挤。
+        # 注意名字的 y 用的是 icon_size（不是 slot_px），所以判断标签放不放得
+        # 下必须按「icon_size + gap + 名字行 + 标签行」算，用 slot_px 会
+        # 高估占位，把本来放得下的标签误判掉（实测 room 18 vs 实际富余 44）。
         slot_px = self.icon_slot
-        top = p + max(0, (self.tile_h - slot_px - gap
-                          - self.tile_line) // 2)
+        name_block = self.icon_size + gap + self.tile_line
+        tag_line = self.tile_tag_line if tag else 0
+        if tag and max(slot_px, name_block + tag_line) > self.tile_h - 2 * p:
+            tag = ""      # 磁贴太矮，塞不下第二行就只显示名字（宁可少信息不可溢出）
+            tag_line = 0
+        if tag:
+            # 有标签：按「槽高 / 文字块高」取大者居中，否则文字会压到槽沿
+            content = max(slot_px, name_block + tag_line)
+            top = p + max(0, (self.tile_h - 2 * p - content) // 2)
+        else:
+            # 无标签沿用原算法，像素不动（首页每个磁贴都走这条路）
+            top = p + max(0, (self.tile_h - slot_px - gap
+                              - self.tile_line) // 2)
         icon_cy = top + slot_px // 2
         self._draw_icon_slot(tile, cx - slot_px // 2, top, slot_px, c)
         tile._icon_id = tile.create_image(cx, icon_cy, image=blank)
@@ -1163,11 +1215,20 @@ class DesktopPage(BasePage):
         tile._ph_id = tile.create_text(cx, icon_cy, text=emoji,
                                        fill=c["sidebar_muted"],
                                        font=font(FS["lg"]))
-        tile._text_id = tile.create_text(cx, top + self.icon_size + gap,
+        name_y = top + self.icon_size + gap
+        tile._text_id = tile.create_text(cx, name_y,
                                          text=name, fill=c["text"],
                                          font=font(self.tile_font),
                                          width=self.tile_w - px(8),
                                          justify="center", anchor="n")
+        if tag:
+            fnt = self._tag_font_obj or tkfont.Font(
+                font=font(self.tile_tag_font))
+            tile.create_text(
+                cx, name_y + self.tile_line,
+                text=fit_text(tag, fnt, max(px(20), self.tile_w - px(16))),
+                fill=c["text_3"], font=font(self.tile_tag_font),
+                width=self.tile_w - px(8), justify="center", anchor="n")
 
         if item.path in self.selected:
             tile.set_selected(True)

@@ -87,6 +87,7 @@ class App(tk.Tk):
         self._photos = []           # 头像等图片引用，防止被回收
         self.query = ""             # 全局搜索关键字（空 = 不过滤）
         self.search_entry = None
+        self._search_job = None     # 搜索输入的防抖定时器（见 _on_search_changed）
         self._hidden = False        # 被全局热键隐藏
         self._notice_text = ""      # 顶栏一次性告知（配置找回 / 重置），空 = 不显示
         self._notice_detail = ""    # 悬停提示里的完整说明
@@ -597,10 +598,34 @@ class App(tk.Tk):
             entry.focus_set()
 
     def _on_search_changed(self, *_):
-        """输入时实时过滤（不重新扫描桌面，避免每敲一个字都卡顿）。"""
+        """输入时实时过滤，但先等 120ms 再动手。
+
+        搜索态会把命中项全部平铺（含已归类的），一次 refresh 要重建几十个
+        磁贴、重新解码图标；逐字符重建在连续输入时会反复闪。120ms 比正常
+        打字的间隔略长，能把手速快的几笔并成一次，慢速输入仍是一字一跳。
+        """
+        job = getattr(self, "_search_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+        self._search_job = self.after(120, self._apply_search)
+
+    def _apply_search(self):
+        self._search_job = None
         self._set_query(self.search_var.get())
 
     def _set_query(self, text: str):
+        # 立即路径（回车、清除 ×、Esc）要顶掉排队中的防抖任务，否则它 120ms
+        # 后会把刚才已经应用过的关键字再跑一遍
+        job = getattr(self, "_search_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+            self._search_job = None
         q = (text or "").strip()
         if q == self.query:
             return

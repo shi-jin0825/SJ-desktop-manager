@@ -390,6 +390,98 @@ class PageSmokeTest(unittest.TestCase):
                 except Exception:
                     pass
 
+    @staticmethod
+    def _grid(pages_mod_page):
+        """网格里每个磁贴的 (kind, 文字)，按绘制顺序。
+
+        kind = item（单项磁贴）/ folder（分类卡）。文字取画布上的所有 text
+        项，搜索态会包含名字下面的分类标签。
+        """
+        res = []
+
+        def walk(w):
+            if isinstance(w, tk.Canvas) and hasattr(w, "find_all"):
+                texts = [w.itemcget(t, "text") for t in w.find_all()
+                         if w.type(t) == "text"]
+                if texts:
+                    res.append(("item" if getattr(w, "_item_path", None)
+                                else "folder", " | ".join(texts)))
+            for ch in w.winfo_children():
+                walk(ch)
+
+        for slot in pages_mod_page.grid_frame.winfo_children():
+            walk(slot)
+        return res
+
+    def test_search_flattens_assigned_items(self):
+        """搜索必须把已归类的匹配项直接摆出来，而不是只留一张分类卡。
+
+        首页平时只画未分类项，所以以前搜文件名得到的是「工具 (1)」——
+        真正的文件不出现，点进去还得再找一遍，卡上的数字还是匹配数而不是
+        总数。搜索态现在平铺匹配项并标出归属。
+        """
+        import gui.pages as pages_mod
+        from core.scanner import DesktopItem
+        from gui.pages import DesktopPage
+        cat = "冒烟分类"
+        items = [DesktopItem(name=f"报表{i}.xlsx", path=f"C:/fake/报表{i}.xlsx",
+                             kind="file") for i in range(3)]
+        app = self._app()
+        original = pages_mod.scan_desktop
+        pages_mod.scan_desktop = lambda *a, **k: list(items)
+        page = None
+        try:
+            for it in items:
+                self.cfg.assign(it.path, cat)
+            page = DesktopPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+
+            # 平时：分类卡在，单项磁贴不在（共享配置里分类数不定，只查有无）
+            pairs = self._grid(page)
+            self.assertNotIn("item", [k for k, _ in pairs],
+                             "首页不该把已归类项也铺出来")
+            card = next(t for _, t in pairs if cat in t)
+            self.assertIn("(3)", card, "分类卡计数不对")
+
+            # 搜文件名：三条全部平铺，并各带分类标签
+            app.query = "报表"
+            page.refresh(rescan=False)
+            app.update()
+            pairs = self._grid(page)
+            self.assertEqual([k for k, _ in pairs], ["item"] * 3,
+                             "已归类项没有被平铺出来")
+            for _, text in pairs:
+                self.assertIn(cat, text, "磁贴没标出所属分类")
+
+            # 搜分类名：卡片保留，计数是总数，同时该类全部项平铺
+            app.query = "冒烟"
+            page.refresh(rescan=False)
+            app.update()
+            pairs = self._grid(page)
+            self.assertEqual([k for k, _ in pairs], ["folder"] + ["item"] * 3)
+            self.assertIn(f"({len(items)})", pairs[0][1],
+                          "搜索态卡片显示的是匹配数，不是总数")
+
+            # 搜不到：空态，不出磁贴
+            app.query = "zzz-不存在"
+            page.refresh(rescan=False)
+            app.update()
+            self.assertEqual(self._grid(page), [])
+        finally:
+            app.query = ""
+            pages_mod.scan_desktop = original
+            for it in items:
+                try:
+                    self.cfg.unassign(it.path)
+                except Exception:
+                    pass
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
     def test_stats_empty_skips_distribution(self):
         """空桌面：概览卡说过「没有可统计的项目」就够了，不再摆两张 0% 的表。"""
         import gui.pages as pages_mod
