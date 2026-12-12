@@ -670,7 +670,7 @@ class ThemeToggleTest(unittest.TestCase):
                          tooltip="切换到深色模式")
         btn.update_idletasks()
         kinds = {btn.type(i) for i in btn.find_all()}
-        self.assertIn("polygon", kinds)                 # 圆角底
+        self.assertIn("image", kinds)                   # 圆角底是位图
         self.assertTrue(kinds & {"arc", "line"})        # 图标笔触
         btn.set_icon("sun")
         btn.update_idletasks()
@@ -1193,6 +1193,76 @@ class TopbarOwnerTest(unittest.TestCase):
         })()
         DesktopPage.on_hide(stub)
         self.assertEqual(cancelled, [])
+
+
+@require_tk
+class IconButtonKeyboardTest(unittest.TestCase):
+    """顶栏两颗图标按钮（AI / 主题）的键盘路径。
+
+    它们和胶囊按钮一样是自绘 Canvas：以前没有 takefocus，Tab 直接跳过，
+    主题切换和 AI 只能鼠标点。焦点环同样只认键盘进来的焦点。
+    """
+
+    def _btn(self, command=None, theme="light"):
+        from gui.theme import get_theme
+        from gui.widgets import IconButton
+        btn = IconButton(_root(), get_theme(theme), "spark", command=command)
+        btn.update_idletasks()
+        return btn
+
+    def test_in_tab_order(self):
+        btn = self._btn()
+        self.assertEqual(str(btn.cget("takefocus")), "1")
+        btn.destroy()
+
+    def test_ring_only_for_keyboard(self):
+        from gui import widgets
+        btn = self._btn()
+        widgets.note_input(widgets.INPUT_POINTER)
+        btn._set_focus_ring(True)
+        self.assertFalse(btn._focus_ring, "鼠标点出来的焦点不该画环")
+
+        widgets.note_input(widgets.INPUT_KEYBOARD)
+        before = btn._face.get(4, btn.size // 2)
+        btn._set_focus_ring(True)
+        self.assertTrue(btn._focus_ring)
+        after = btn._face.get(4, btn.size // 2)
+        self.assertNotEqual(before, after, "左中应在环带上，环画出来后颜色变了")
+        btn.destroy()
+
+    def test_ring_is_antialiased_image(self):
+        """环用位图而不是 polygon outline：34px 上矢量描边全是台阶。"""
+        from gui.theme import get_theme
+        c = get_theme("light")
+        btn = self._btn()
+        btn._focus_ring = True
+        btn._paint()
+        imgs = [i for i in btn.find_all() if btn.type(i) == "image"]
+        self.assertTrue(imgs, "焦点环应作为位图叠在底色上")
+        acc = tuple(int(c["accent"].lstrip("#")[i:i + 2], 16)
+                    for i in (0, 2, 4))
+        got = btn._face.get(4, btn.size // 2)   # 左中，环带中心
+        self.assertLess(sum(abs(a - b) for a, b in zip(got, acc)), 60,
+                        "环带的颜色应接近强调色")
+        btn.destroy()
+
+    def test_space_activates(self):
+        fired = []
+        btn = self._btn(lambda: fired.append(1))
+        btn._on_key_activate()
+        self.assertEqual(fired, [1])
+        btn.destroy()
+
+    def test_key_activate_survives_self_destroy(self):
+        """主题切换会重建整个 shell，按钮自己被销毁；90ms 后的复位不能炸。"""
+        import time
+        btn = self._btn()
+        btn.command = btn.destroy
+        btn._on_key_activate()
+        root = _root()
+        root.update()
+        time.sleep(0.15)
+        root.update()
 
 
 if __name__ == "__main__":

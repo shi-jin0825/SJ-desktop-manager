@@ -147,6 +147,75 @@ def rounded_rect(canvas, x1, y1, x2, y2, r=12, **kw):
     return canvas.create_polygon(pts, smooth=True, **kw)
 
 
+def _sdf_round_rect(x, y, w, h, r):
+    """点到圆角矩形边界的符号距离：内部为负，外部为正。"""
+    qx = abs(x - w / 2.0) - (w / 2.0 - r)
+    qy = abs(y - h / 2.0) - (h / 2.0 - r)
+    ax, ay = max(qx, 0.0), max(qy, 0.0)
+    return math.sqrt(ax * ax + ay * ay) + min(max(qx, qy), 0.0) - r
+
+
+def round_button_face(master, size, radius, fill, border, bg,
+                      ring=None, gap=0, ring_w=0, border_w=1.0):
+    """圆角图标按钮的底：纯色填充 + 1px 边框 + 可选内侧焦点环，一次渲染。
+
+    为什么整张都位图：顶栏按钮只有 34px，Tk 的 polygon 描边在这个尺寸下
+    全是台阶，环会被画得粗细不匀、圆角处断开。更麻烦的是「矢量画底 +
+    位图叠环」也不行——环图整张覆盖，圆角外四角填的是按钮底色，会在
+    顶栏上露出一个方块。所以底、边框、环一起按圆角矩形的符号距离场
+    逐像素算，圆角外自然混回顶栏底色。
+
+    环画在轮廓内侧（gap 起、厚 ring_w）：往外扩会被顶栏或相邻控件裁掉，
+    画在边框上则和 divider 糊成一条。
+    """
+    w = h = int(size)
+    ss = 4
+    step = 1.0 / ss
+    total = float(ss * ss)
+    bg_rgb, f_rgb = hex_rgb(bg), hex_rgb(fill)
+    b_rgb = hex_rgb(border or fill)
+    r_rgb = hex_rgb(ring) if ring else None
+    outer, inner = -float(gap), -float(gap + ring_w)
+
+    def mix_into(base, other, k):
+        return tuple(base[i] + (other[i] - base[i]) * k for i in range(3))
+
+    img = tk.PhotoImage(master=master, width=w, height=h)
+    rows = []
+    for y in range(h):
+        cells = []
+        for x in range(w):
+            cov = edge = ringc = 0
+            for j in range(ss):
+                py = y + (j + 0.5) * step
+                for i in range(ss):
+                    d = _sdf_round_rect(x + (i + 0.5) * step, py,
+                                        w, h, float(radius))
+                    if d > 0.0:
+                        continue
+                    cov += 1
+                    if d > -border_w:
+                        edge += 1
+                    elif r_rgb is not None and inner <= d <= outer:
+                        ringc += 1
+            if not cov:
+                cells.append(bg)
+                continue
+            if ringc:
+                rgb = mix_into(f_rgb, r_rgb, ringc / float(cov))
+            elif edge:
+                rgb = mix_into(f_rgb, b_rgb, edge / float(cov))
+            else:
+                rgb = f_rgb
+            a = cov / total
+            cells.append("#%02x%02x%02x" % tuple(
+                int(rgb[i] * a + bg_rgb[i] * (1.0 - a) + 0.5)
+                for i in range(3)))
+        rows.append("{" + " ".join(cells) + "}")
+    img.put(" ".join(rows), (0, 0))
+    return img
+
+
 def short_name(name: str, limit: int = 12) -> str:
     """超过长度用省略号截断，避免磁贴文字被硬切。"""
     name = name.strip()
@@ -733,9 +802,14 @@ class Tooltip:
 class IconButton(tk.Canvas):
     """方 / 圆角图标按钮：自绘底色 + 线性图标 + hover 高亮 + 可选 tooltip。
 
-    给「顶栏右上角的深浅色切换」这类不在导航里的高频动作用：原生
-    tk.Button 是直角块 + 系统边框，和这套配色 / 圆角不搭；这里跟
+    给「顶栏右上角的深浅色切换 / AI 助手」这类不在导航里的高频动作用：
+    原生 tk.Button 是直角块 + 系统边框，和这套配色 / 圆角不搭；这里跟
     ModernButton 一样用 Canvas 自绘，尺寸走 tokens。
+
+    键盘可达（v1.18.18）：takefocus=1 进 Tab 链，焦点环画在圆角内侧，
+    空格 / 回车激活。判定方式和 ModernButton 一致——只认 input_mode，
+    鼠标点出来的焦点不画环（点完 AI 按钮弹出对话框、切主题重建界面，
+    焦点都会回到这里，用时间窗判会诈尸）。
     """
 
     def __init__(self, master, c, name, command=None, size=BTN_H_SM,
@@ -750,16 +824,21 @@ class IconButton(tk.Canvas):
         self.command = command
         self._hover = False
         self._pressed = False
+        self._focus_ring = False
         super().__init__(master, width=self.size, height=self.size,
                          bg=self.bg, highlightthickness=0, bd=0,
-                         cursor="hand2")
+                         cursor="hand2", takefocus=1)
         self._tip = Tooltip(self, tooltip, c) if tooltip else None
         self._paint()
         self.bind("<Enter>", lambda e: self._set_hover(True))
         self.bind("<Leave>", lambda e: (self._set_hover(False),
                                         self._set_pressed(False)))
-        self.bind("<ButtonPress-1>", lambda e: self._set_pressed(True))
+        self.bind("<ButtonPress-1>", self._on_press)
         self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<FocusIn>", lambda e: self._set_focus_ring(True))
+        self.bind("<FocusOut>", lambda e: self._set_focus_ring(False))
+        for seq in ("<space>", "<Return>"):
+            self.bind(seq, self._on_key_activate)
 
     # ---- 状态 ----
     def _set_hover(self, on: bool):
@@ -772,6 +851,21 @@ class IconButton(tk.Canvas):
             self._pressed = on
             self._paint()
 
+    def _set_focus_ring(self, on):
+        ring = bool(on) and _input_mode == INPUT_KEYBOARD
+        if ring != self._focus_ring:
+            self._focus_ring = ring
+            self._paint()
+
+    def _on_press(self, _=None):
+        # 先记「这一下是鼠标」再 focus_set：FocusIn 可能在 idle 才派发
+        note_input(INPUT_POINTER)
+        self._set_pressed(True)
+        try:
+            self.focus_set()        # 点了谁，Tab 就从谁往后走
+        except tk.TclError:
+            pass
+
     def _on_release(self, _=None):
         if not self._pressed:
             return
@@ -780,6 +874,27 @@ class IconButton(tk.Canvas):
         # 松手时指针已移开就不触发（和原生按钮一致，避免误触）
         if self._hover and self.command is not None:
             self.command()
+
+    def _on_key_activate(self, _=None):
+        """空格 / 回车：命令立即跑，按下色延后复位。
+
+        command 可能把整个 shell 拆了重建（主题切换），所以先排队再执行，
+        复位前用 winfo_exists 确认控件还活着。
+        """
+        self._pressed = True
+        self._paint()
+        self.after(90, self._release_later)
+        if self.command is not None:
+            self.command()
+        return "break"
+
+    def _release_later(self):
+        self._pressed = False
+        try:
+            if self.winfo_exists():
+                self._paint()
+        except tk.TclError:
+            pass
 
     def set_icon(self, name: str):
         if name in ICONS and name != self.name:
@@ -801,8 +916,16 @@ class IconButton(tk.Canvas):
                 fill = mix(fill, "#000000", 0.10)
         else:
             fill = c.get("panel_bg", "#ffffff")
-        rounded_rect(self, 0.5, 0.5, s - 0.5, s - 0.5, self.radius,
-                     fill=fill, outline=c.get("divider", "#e6e9f0"))
+        # 底 + 边框 + 焦点环一张位图画完（矢量底 + 位图环会在圆角外露方块）
+        key = (s, fill, self._focus_ring)
+        if getattr(self, "_face_key", None) != key:
+            self._face = round_button_face(
+                self, s, self.radius, fill, c.get("divider", "#e6e9f0"),
+                self.bg,
+                ring=c.get("accent", "#4b6bfb") if self._focus_ring else None,
+                gap=px(3.0), ring_w=px(1.6))
+            self._face_key = key
+        self.create_image(0, 0, image=self._face, anchor="nw")
         color = c.get("accent", "#4b6bfb") if self._hover \
             else c.get("nav_icon", "#5a6478")
         off = (s - self.icon_size) / 2.0

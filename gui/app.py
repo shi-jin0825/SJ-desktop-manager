@@ -457,18 +457,22 @@ class App(tk.Tk):
                                    lambda e: self._show_page("settings"))
             if self._notice_detail:
                 Tooltip(self.notice_label, self._notice_detail, c=self.C)
-        # 右上角：深浅色一键切换（先 pack 到 right 才贴最右，番茄钟排在它左边）
+        # 右上角两颗图标按钮。创建顺序 = Tab 顺序（Tk 按控件创建先后遍历），
+        # 所以先建 AI、后建主题，键盘 Tab 才是从左往右走；pack 反过来，
+        # 先 pack 主题才贴最右。
+        #
+        # AI 助手是「随时问一句」的能力，每页都该够得着——放在设置页
+        # 要滚一屏多才找到。
+        self.ai_btn = IconButton(
+            topbar, c=self.C, name="spark",
+            command=self.open_ai_chat, bg=self.C["topbar_bg"],
+            tooltip="问墨墨 · AI 助手")
+        # 深浅色一键切换（先 pack 到 right 才贴最右，番茄钟排在它左边）
         self.theme_btn = IconButton(
             topbar, c=self.C, name=self._theme_icon(),
             command=self.toggle_theme, bg=self.C["topbar_bg"],
             tooltip=self._theme_tip())
         self.theme_btn.pack(side="right", padx=(SP["none"], SP["xl"]))
-        # AI 助手常驻入口：跟着主题按钮排在它左边。助手是「随时问一句」的
-        # 能力，每页都该够得着——放在设置页要滚一屏多才找到。
-        self.ai_btn = IconButton(
-            topbar, c=self.C, name="spark",
-            command=self.open_ai_chat, bg=self.C["topbar_bg"],
-            tooltip="问墨墨 · AI 助手")
         self.ai_btn.pack(side="right", padx=(SP["none"], SP["md"]))
         # 番茄钟常驻状态（右侧）：不召唤桌宠也能在任何页面看到剩余时间，
         # 点击直达时间管理页
