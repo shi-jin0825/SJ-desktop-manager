@@ -58,6 +58,10 @@ NAV_ITEMS = (
     ("settings", "gear", "设置"),
 )
 
+# 页面 key -> 中文名：AI 上下文里要告诉模型「用户现在在哪一页」，
+# 「这里还有几个没整理」这类问句才有指代对象。
+PAGE_LABELS = {key: label for key, _icon, label in NAV_ITEMS}
+
 MOD_LABEL = ((hotkey.MOD_WIN, "Win"), (hotkey.MOD_CONTROL, "Ctrl"),
              (hotkey.MOD_ALT, "Alt"), (hotkey.MOD_SHIFT, "Shift"))
 
@@ -1254,18 +1258,50 @@ class App(tk.Tk):
             pass
         self._ai_dialog = AIChatDialog(self, self)
 
-    def ask_momo(self, question, on_done=None, on_start=None):
+    def ai_context_snapshot(self):
+        """把当前桌面状态压成一段事实文本，供 AI 对话做上下文注入。
+
+        没有这段，「帮我看看还有几个软件没归类」这类问题模型根本无从回答：
+        它手上只有用户那一句话，只能反过来问「你把清单告诉我」。
+
+        跑在 ask_momo 的子线程里，因此只碰 cfg 和页面里的纯数据，
+        绝不调用任何 Tk 方法（控件访问必须回主线程）。
+        """
+        from core.ai_context import build_context
+
+        page = (getattr(self, "_pages", None) or {}).get("home")
+        items = list(getattr(page, "items", None) or ())
+        if not items:
+            # 首页还没建（或扫描为空）时自己扫一次，宁可慢一点也别给空上下文
+            try:
+                from core.scanner import scan_desktop
+                items = scan_desktop()
+            except Exception:
+                items = []
+        try:
+            return build_context(self.cfg, items,
+                                 page_label=PAGE_LABELS.get(self.current_key, ""))
+        except Exception:
+            return ""      # 上下文拼不出来就退化成纯问答，别挡住回答
+
+    def ask_momo(self, question, on_done=None, on_start=None,
+                 context=None, system_prompt=None):
         """主窗口级 AI 入口：子线程发请求，回调刷新 UI，不卡界面。
 
         on_start(text)：请求发出前在主线程回调（用于显示「思考中…」）。
         on_done(text)：拿到结果后在主线程回调（用于显示回复）。
+        context：环境事实快照。默认（None）自动取当前桌面状态；显式传空串
+                 才是纯问答。业务侧要喂自定义数据（比如某个弹窗的选中集）
+                 就直接传，不必再改本函数。
+        system_prompt：换人设 / 换任务口径；None 用 ai_client 的默认提示词。
 
         线程安全：子线程里拿到结果后用 self.after(0, ...) 切回主线程，
         绝不从子线程直接碰任何 Tk 控件。
         """
         def _worker():
-            from core.ai_client import ask_ai   # 延迟导入，避免模块加载开销
-            answer = ask_ai(question)
+            from core.ai_client import DEFAULT_SYSTEM_PROMPT, ask_ai
+            ctx = self.ai_context_snapshot() if context is None else context
+            answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT, ctx)
             # 切回主线程刷新 UI
             try:
                 self.after(0, lambda: on_done(answer) if on_done else None)

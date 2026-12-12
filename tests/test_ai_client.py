@@ -31,6 +31,32 @@ class TestBody(unittest.TestCase):
         self.assertEqual(msgs[1], {"role": "user", "content": "问题"})
 
 
+class TestContext(unittest.TestCase):
+    """上下文注入：只并进 system，不新增消息、不改问答归属。"""
+
+    def test_context_merged_into_system(self):
+        body = ai_client._build_body("问题", "系统提示", "桌面项目：共 3 个")
+        msgs = body["messages"]
+        self.assertEqual(len(msgs), 2)                      # 消息条数不变
+        self.assertIn("系统提示", msgs[0]["content"])
+        self.assertIn("桌面项目：共 3 个", msgs[0]["content"])
+        self.assertIn("事实来源", msgs[0]["content"])        # 授权抬头
+        self.assertEqual(msgs[1], {"role": "user", "content": "问题"})
+
+    def test_blank_context_is_ignored(self):
+        for blank in ("", "   ", "\n"):
+            body = ai_client._build_body("问题", "系统提示", blank)
+            self.assertEqual(body["messages"][0]["content"], "系统提示",
+                             "没有上下文时 system 必须与旧版逐字一致")
+
+    def test_ask_ai_accepts_context(self):
+        """签名向后兼容：老调用（只给 question）仍然走同一个分支。"""
+        os.environ.pop("ZHIPU_API_KEY", None)
+        self.assertIn("API Key", ai_client.ask_ai("你好"))
+        self.assertIn("API Key",
+                      ai_client.ask_ai("你好", context="桌面项目：共 3 个"))
+
+
 class TestExtract(unittest.TestCase):
     def test_extract_answer(self):
         payload = {"choices": [{"message": {"content": "答案"}}]}

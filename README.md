@@ -75,7 +75,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 | **全局交互** | 侧边栏实时搜索（输入即过滤、回车打开首项）；可自定义全局热键（默认 `Ctrl+Alt+M`）在窗口隐藏时一键呼出；浅色 / 深色主题全界面统一换色并持久化，切换时新配色从顶栏按钮位置圆形扩散铺满整页 |
 | **桌面宠物「墨墨」** | 独立悬浮窗口，具备抓取甩出、重力下落、撞墙反弹、落地 Q 弹压缩的物理表现；单击摸头开心、连点害羞；CPU 高时冒汗、内存不足时疲惫、网速快时奔跑，并以头顶气泡提示 |
 | **时间管理** | 日程计划（可选日期 / 不限日期，按逾期 → 今天 → 未来 → 无日期排序，支持拖拽）、倒数日（每年循环 + 完成度进度条）、番茄钟（重启恢复、离线补签、秒级暂停、多轮休息阶段、声音 + 任务栏闪烁 + 隐藏自动唤起） |
-| **AI 助手** | 设置页内嵌对话窗口，接入智谱 `glm-4-flash`；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
+| **AI 助手** | 顶栏星芒按钮唤起对话窗，接入智谱 `glm-4-flash`；每次提问自动注入「桌面状态快照」（分类与数量、未分类清单、所在页面），能直接回答「还有几个没整理」；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
 | **数据统计与管理** | 桌面项目总数、归类覆盖率、类型分布，以及专注轮数、累计时长、计划完成率；配置支持导出 / 导入（校验 + 自动备份）/ 清理 |
 
 ---
@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 7 个测试文件，157 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 9 个测试文件，243 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -612,7 +612,7 @@ core/                domain layer, tkinter-free and unit-testable
   hotkey.py undo.py countdown.py dpi.py
 gui/                 presentation layer (tkinter)
   app.py pages.py widgets.py pet.py theme.py tokens.py fonts.py navicons.py
-tests/               62 tests: core logic, AI error branches, GUI smoke, tokens
+tests/               243 tests: core logic, AI error branches, context snapshot, GUI smoke
 tools/               build and asset-generation scripts (not shipped)
 assets/              screenshots, icons, pet sprites
 .github/workflows/   CI: 2 operating systems x 4 Python versions

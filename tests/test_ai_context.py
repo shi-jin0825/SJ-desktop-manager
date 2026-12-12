@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""ai_context 单元测试：上下文快照的数字、截断与退化分支。
+
+快照是要喂给模型的「事实来源」，一旦数字和界面不一致，
+模型就会答出一个看起来很像样的错数——所以这里逐条卡。
+"""
+import unittest
+
+from core.ai_context import build_context
+
+
+class FakeItem:
+    def __init__(self, name, category=""):
+        self.name = name
+        self.path = "C:/Users/x/Desktop/" + name
+        self.category = category
+
+    @property
+    def display_name(self):
+        return self.name[:-4] if self.name.lower().endswith(".lnk") else self.name
+
+
+class FakeCfg:
+    def __init__(self, categories=None, unresolved=0, cds=0, plans=None):
+        self.categories = ["工具", "办公"] if categories is None else categories
+        self.unresolved_count = unresolved
+        self._cds = [{"id": str(i)} for i in range(cds)]
+        self._plans = plans or []
+
+    def category_counts(self, items):
+        out = {}
+        for it in items:
+            if it.category:
+                out[it.category] = out.get(it.category, 0) + 1
+        return out
+
+    def get_category(self, path, name=""):
+        return ""
+
+    def countdowns(self):
+        return self._cds
+
+    def plans(self):
+        return self._plans
+
+
+class TestSnapshot(unittest.TestCase):
+    def test_counts_match_items(self):
+        items = [FakeItem("a.lnk", "工具"), FakeItem("b", "工具"),
+                 FakeItem("c", "办公"), FakeItem("d")]
+        ctx = build_context(FakeCfg(), items, "首页", stamp="T")
+        self.assertIn("共 4 个，其中未分类 1 个", ctx)
+        self.assertIn("工具 2", ctx)
+        self.assertIn("办公 1", ctx)
+        self.assertIn("未分类项目：d", ctx)
+        self.assertIn("用户所在页面：首页", ctx)
+
+    def test_uncategorized_is_truncated(self):
+        items = [FakeItem("name%02d" % i) for i in range(20)]
+        ctx = build_context(FakeCfg(), items, uncat_limit=15, stamp="T")
+        self.assertIn("另有 5 个未列出", ctx)
+        self.assertNotIn("name19", ctx)         # 只列前 15 个
+
+    def test_no_uncategorized_line_when_all_sorted(self):
+        items = [FakeItem("a", "工具")]
+        ctx = build_context(FakeCfg(), items, stamp="T")
+        self.assertNotIn("未分类项目", ctx)
+        self.assertIn("未分类 0 个", ctx)
+
+    def test_empty_desktop_does_not_crash(self):
+        ctx = build_context(FakeCfg(categories=[]), [], stamp="T")
+        self.assertIn("共 0 个", ctx)
+        self.assertIn("还没有建过任何分类", ctx)
+
+    def test_unresolved_and_plans(self):
+        plans = [{"done": False}, {"done": False}, {"done": True}]
+        cfg = FakeCfg(unresolved=3, cds=2, plans=plans)
+        ctx = build_context(cfg, [FakeItem("a")], stamp="T")
+        self.assertIn("待重新关联的归类：3 项", ctx)
+        self.assertIn("专属倒计时：2 个", ctx)
+        self.assertIn("共 3 项，未完成 2 项", ctx)
+
+    def test_cfg_errors_degrade_to_basic(self):
+        class Broken:
+            categories = ["工具"]
+
+            def category_counts(self, items):
+                raise RuntimeError("boom")
+
+            def get_category(self, path, name=""):
+                raise RuntimeError("boom")
+
+            def countdowns(self):
+                raise RuntimeError("boom")
+
+            def plans(self):
+                raise RuntimeError("boom")
+
+        ctx = build_context(Broken(), [FakeItem("a")], stamp="T")
+        self.assertIn("共 1 个，其中未分类 1 个", ctx)   # 计数失败也照样给总数
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -20,6 +20,17 @@ DEFAULT_SYSTEM_PROMPT = (
     "你是「墨墨」，一只住在用户电脑桌面上的小助手。"
     "回答简洁、口语化、友好，必要时可以带一点可爱的语气。"
     "用中文回答。"
+    "回答只基于你确实掌握的信息：不确定、或手上没有这项数据时，直接说明"
+    "缺什么，不要编造，也不要把用户已经说过的话再问一遍。"
+)
+
+# 注入上下文时的抬头。没有这段「授权说明」，模型即使看到数据也会当普通文本
+# 忽略掉，转而反问用户「请把清单发给我」——实测就是这么败下阵来的。
+CONTEXT_HEADER = (
+    "以下是你现在能看到的用户真实数据（事实来源）：\n"
+    "- 直接用它回答，不要要求用户再把里面的内容说一遍；\n"
+    "- 数字与名字必须来自这里，不要估算、不要编造；\n"
+    "- 这里没有的信息（比如某个文件的用途），就直说不知道或需要用户补充。\n"
 )
 
 # 网络/鉴权出错的兜底文案（用户要求：不能让程序崩溃，返回这句话）
@@ -37,12 +48,21 @@ def _api_key() -> str:
     return key
 
 
-def _build_body(question: str, system_prompt: str) -> dict:
-    """构造智谱 API 请求体（与 OpenAI 兼容的 chat/completions 格式）。"""
+def _build_body(question: str, system_prompt: str, context: str = "") -> dict:
+    """构造智谱 API 请求体（与 OpenAI 兼容的 chat/completions 格式）。
+
+    context 非空时并进 system 消息：它是「环境事实」而不是用户说的话，
+    放 system 里模型才会当权威数据用；也没有多一条 user 消息去干扰
+    「谁在提问」的判断。context 为空时消息结构与旧版完全一致（两条）。
+    """
+    system = system_prompt
+    ctx = (context or "").strip()
+    if ctx:
+        system = "%s\n\n%s%s" % (system_prompt, CONTEXT_HEADER, ctx)
     return {
         "model": DEFAULT_MODEL,
         "messages": [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": system},
             {"role": "user", "content": question},
         ],
         "temperature": 0.7,
@@ -59,8 +79,12 @@ def _extract_answer(payload: dict) -> str:
     return (msg.get("content") or "").strip()
 
 
-def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT) -> str:
+def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+           context: str = "") -> str:
     """同步调用智谱 GLM，返回模型回复文本。
+
+    :param context: 环境事实快照（`core.ai_context.build_context()` 的产物）。
+                    传空串就是纯问答，行为与旧版一致。
 
     这是「子线程里执行」的同步函数——UI 侧应另起线程调用它，
     切不可在主线程直接调用（会阻塞界面 1-3 秒）。
@@ -74,7 +98,7 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT) -> str:
         # Key 没配：返回友好提示（不崩）
         return f"墨墨还没拿到 API Key：{e}"
 
-    body = _build_body(question, system_prompt)
+    body = _build_body(question, system_prompt, context)
     data = json.dumps(body).encode("utf-8")
 
     req = urllib.request.Request(
