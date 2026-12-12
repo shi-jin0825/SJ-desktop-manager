@@ -1272,7 +1272,7 @@ def hline(parent, color, padx=SP["none"], pady=SP["sm"]):
 
 def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
              stretch=False, padx=None, grid_opts=None, tone=None,
-             animate=False, anim_sink=None):
+             animate=False, anim_sink=None, anim_ms=None, on_progress=None):
     """统计占比条：底槽 + 按 ratio 填充的彩色条。
 
     布局两选一：默认 pack（side / padx / stretch 那套，老用法）；
@@ -1290,6 +1290,10 @@ def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
     animate=True 只是「把这条登记进 anim_sink、先不画满」，真正的动画由
     play_bar_animations() 统一起跑：要等布局把宽度算出来才敢动，逐条自己
     起跳会在 stretch 场景里从 0 宽度开始画。
+
+    anim_ms 单独指定这条的时长（不传就用批次统一的 duration）；on_progress
+    每帧收到一个 0→1 的进度（已含缓动），用来让旁边的数字跟着一起数——
+    统计页那张大卡的数字和条就必须走同一个时钟，各自动各的会看出错位。
     """
     if padx is None:
         padx = SP["xs"]
@@ -1322,6 +1326,8 @@ def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
     cv._bar_job = None
     cv._bar_done = not animate
     cv._bar_draw = paint
+    cv._bar_tick = on_progress
+    cv._bar_ms = anim_ms
 
     def paint_full(w=None):
         paint(r, int(w or cv.winfo_width() or width))
@@ -1373,12 +1379,35 @@ def _bar_alive(cv) -> bool:
         return False
 
 
+def _bar_ease(t: float) -> float:
+    """统计条 / 计数器的推进曲线。
+
+    原来用 ease-out cubic（1-(1-t)^3）：前 1/4 时间就跑完 62%，观感是「瞬间
+    到位、然后干等」，这正是「进度条跑太快」的由来。计数要的是匀速推进、
+    末段软着陆，所以降成二次方——同样的时长，前 1/4 只到 44%，数字一位一位
+    往上走的时间占比更长。
+    """
+    return 1.0 - (1.0 - t) ** 2
+
+
+def _bar_tick(cv, k: float) -> None:
+    """把当前进度喂给调用方挂的回调（数字计数），回调自己负责判活。"""
+    fn = getattr(cv, "_bar_tick", None)
+    if fn is None:
+        return
+    try:
+        fn(k)
+    except tk.TclError:
+        pass
+
+
 def _bar_snap(cv) -> None:
     """直接画到目标值（动画关闭 / 等不到宽度时的兜底）。"""
     try:
         cv._bar_paint_full()
         cv._bar_job = None
         cv._bar_done = True
+        _bar_tick(cv, 1.0)      # 旁边的数字也要落到终值，否则停在半路
     except tk.TclError:
         pass
 
@@ -1392,6 +1421,7 @@ def _bar_start(cv, duration: int, tries: int = 0) -> None:
     if cv.winfo_width() <= 2:
         _bar_snap(cv)
         return
+    duration = int(getattr(cv, "_bar_ms", None) or duration)
     t0 = time.perf_counter()
     ratio = cv._bar_ratio
 
@@ -1405,11 +1435,14 @@ def _bar_start(cv, duration: int, tries: int = 0) -> None:
             return
         try:
             t = min(1.0, (time.perf_counter() - t0) / (duration / 1000.0))
-            cv._bar_draw(ratio * (1.0 - (1.0 - t) ** 3), w)   # ease-out cubic
+            k = _bar_ease(t)
+            cv._bar_draw(ratio * k, w)
+            _bar_tick(cv, k)
             if t < 1.0:
                 cv._bar_job = cv.after(FRAME_MS, step)
             else:
                 cv._bar_draw(ratio, w)
+                _bar_tick(cv, 1.0)
                 cv._bar_job = None
                 cv._bar_done = True
         except tk.TclError:
@@ -1418,11 +1451,14 @@ def _bar_start(cv, duration: int, tries: int = 0) -> None:
     step()
 
 
-def play_bar_animations(bars, duration: int = 380, stagger: int = 26) -> None:
+def play_bar_animations(bars, duration: int = 620, stagger: int = 45) -> None:
     """让一批 stat_bar(animate=True) 的画布依次长出来。
 
-    stagger 让每一行晚 26ms 起步：全屏十几条同时从 0 弹到目标值像故障，
-    错开一点才有「数据在落位」的顺序感，总时长也能压在 0.6s 内。
+    stagger 让每一行晚 45ms 起步：全屏十几条同时从 0 弹到目标值像故障，
+    错开一点才有「数据在落位」的顺序感。单条 620ms 而不是原先的 380ms：
+    这一页的条现在带着右边的「N 项 / N%」一起数，太快的话数字只是闪三下
+    就到位了。整批 12 行 × 45ms + 620ms ≈ 1.1s，和大卡那条（1000ms）收在
+    同一个时间点上。
     """
     bars = [cv for cv in (bars or []) if _bar_alive(cv)]
     if not bars:

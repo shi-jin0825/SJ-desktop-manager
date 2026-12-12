@@ -142,10 +142,37 @@ class BarAnimationTest(unittest.TestCase):
         self.assertTrue(items)
         self.assertEqual(cv.itemcget(items[0], "fill"), self.C["warn"])
 
+    def test_on_progress_reports_monotonic_0_to_1(self):
+        """旁边的数字跟着条走：进度必须只增不减，且最后一帧正好是 1。"""
+        seen = []
+        sink = []
+        self.w.stat_bar(self.frame, 0.5, self.C, width=200, height=10,
+                        stretch=True, animate=True, anim_sink=sink,
+                        on_progress=seen.append)
+        self.root.update()
+        self.w.play_bar_animations(sink, duration=120)
+        self._pump(320)
+        self.assertGreaterEqual(len(seen), 4, "回调没按帧触发：%r" % (seen,))
+        self.assertEqual(seen, sorted(seen), "进度回跳过：%r" % (seen,))
+        self.assertAlmostEqual(seen[-1], 1.0, places=6)
+
+    def test_anim_ms_overrides_batch_duration(self):
+        """单条可以比批次慢（统计页大卡跑 1s，其余行 560ms）。"""
+        sink = []
+        self.w.stat_bar(self.frame, 0.5, self.C, width=200, height=10,
+                        stretch=True, animate=True, anim_sink=sink,
+                        anim_ms=600)
+        self.root.update()
+        self.w.play_bar_animations(sink, duration=60)
+        self._pump(200)
+        self.assertFalse(sink[0]._bar_done, "anim_ms 没生效，条按批次时长跑完了")
+        self._pump(600)
+        self.assertTrue(sink[0]._bar_done)
+
 
 @require_tk
-class StatsLayoutTest(unittest.TestCase):
-    """真实窗口下量：四列共用一条竖线、长名截断、0 值折叠、未归类警示色。"""
+class _StatsPageFixture(unittest.TestCase):
+    """统计页的公共装置：真窗口 + 假桌面（6 项 / 归类 4 项）。"""
 
     LONG = "设计资源与素材库"
 
@@ -227,6 +254,9 @@ class StatsLayoutTest(unittest.TestCase):
         from gui.tokens import BAR_H
         return [w for w in self._walk(self.page._table)
                 if isinstance(w, tk.Canvas) and w.winfo_height() == BAR_H]
+
+class StatsLayoutTest(_StatsPageFixture):
+    """真实窗口下量：四列共用一条竖线、长名截断、0 值折叠、未归类警示色。"""
 
     def test_all_rails_share_two_vertical_edges(self):
         bars = self._table_bars()
@@ -311,6 +341,187 @@ class StatsLayoutTest(unittest.TestCase):
         for l in labels:
             self.assertLess(l.winfo_rootx() + l.winfo_width(), body_right - 24,
                             "占比列顶到滚动区右边线了：%r" % (l.cget("text"),))
+
+
+@require_tk
+class _AnimFixture(_StatsPageFixture):
+    """动画类用例的公共装置：强制播动画、泵事件、取大卡上的三个数字。"""
+
+    def setUp(self):
+        super().setUp()
+        from gui import widgets
+        self.widgets = widgets
+        self._motion = widgets._ANIM_MOTION
+        widgets._ANIM_MOTION = True       # 强制播，否则批量跳帧到终值
+
+    def tearDown(self):
+        self.widgets._ANIM_MOTION = self._motion
+        super().tearDown()
+
+    def _pump(self, ms):
+        t0 = time.time()
+        while time.time() - t0 < ms / 1000.0:
+            self.app.update()
+            time.sleep(0.01)
+
+    def _hero(self):
+        """返回 (百分比标签, 已归类标签, 评语标签 or None)。"""
+        card = None
+        for w in self._walk(self.page.body):
+            if isinstance(w, tk.Label) and (w.cget("text") or "") == "整理进度":
+                card = w.master
+                break
+        self.assertIsNotNone(card, "概览卡没找到")
+        pct = done = hint = None
+        for w in self._walk(card):
+            if not isinstance(w, tk.Label):
+                continue
+            t = w.cget("text") or ""
+            if t.endswith("%") or t == "—":
+                pct = w
+            elif t.startswith("已归类"):
+                done = w
+            elif "归类完毕" in t or t == "":
+                hint = w
+        return pct, done, hint
+
+    def _table_cells(self):
+        """分布行里的「N 项 / N%」两列（column 2 / 3）。"""
+        out = []
+        for w in self._walk(self.page._table):
+            if not isinstance(w, tk.Label):
+                continue
+            info = w.grid_info()
+            if info and int(info.get("column", -1)) in (2, 3):
+                out.append(w)
+        return out
+
+
+@require_tk
+class HeroCountUpTest(_AnimFixture):
+    """大卡上的数字要跟着条一起「数」上去，而且数的时候不许把布局挤动。"""
+
+    def test_starts_from_zero_then_lands_on_final(self):
+        self.page.refresh()                       # 当前页刷新 → 播动画
+        pct, done, _ = self._hero()
+        self.assertEqual(pct.cget("text"), "0%", "起帧不是 0，等于先给结论")
+        self.assertEqual(done.cget("text"), "已归类 0 / 6 项")
+        self._pump(90)
+        mid = int(pct.cget("text").rstrip("%"))
+        self.assertTrue(0 < mid < 100, "90ms 就数完了：%s" % pct.cget("text"))
+        self._pump(1200)
+        self.assertEqual(pct.cget("text"), "67%")
+        self.assertEqual(done.cget("text"), "已归类 4 / 6 项")
+
+    def test_percent_slot_keeps_done_label_fixed(self):
+        """"0%" 换成 "100%" 时，右边那行不能被推着走（那看着就是页面在抖）。"""
+        pct, done, _ = self._hero()
+        pct.config(text="0%")
+        self.app.update()
+        x0 = done.winfo_rootx()
+        pct.config(text="100%")
+        self.app.update()
+        self.assertEqual(done.winfo_rootx(), x0,
+                         "百分比没预留宽度，数数的过程会推着右边的字走")
+
+    def test_hint_appears_only_when_count_finishes(self):
+        for it in self.fakes:                     # 全部归满，评语才会出现
+            if not self.cfg.get_category(it.path, it.name):
+                self.cfg.assign(it.path, "工具")
+        self.page.refresh()
+        _, _, hint = self._hero()
+        self.assertIsNotNone(hint, "全归满却没建评语标签")
+        self.assertEqual(hint.cget("text"), "", "0% 旁边就写着「全部归类完毕」")
+        self._pump(1300)
+        self.assertIn("全部归类完毕", hint.cget("text"))
+
+    def test_row_numbers_count_up_with_their_bars(self):
+        """每行的「N 项 / N%」也要走同一个时钟，不能条在长、数字已是终值。"""
+        self.page.refresh()
+        self._pump(80)
+        mid = [w.cget("text") for w in self._table_cells()]
+        self._pump(1300)
+        final = [w.cget("text") for w in self._table_cells()]
+        self.assertGreaterEqual(len(final), 4, "没有量到分布行")
+        self.assertEqual(len(mid), len(final), "重建导致标签对不上")
+        self.assertNotEqual(mid, final, "行的数字没跟着条一起数")
+        for m, f in zip(mid, final):
+            self.assertLessEqual(int(m.rstrip("%项 ")), int(f.rstrip("%项 ")),
+                                 "数出来的值比终值还大：%r -> %r" % (m, f))
+        self.assertTrue(any(f != "0 项" and f != "0%" for f in final),
+                        "落定之后还是全 0：%r" % (final,))
+
+
+@require_tk
+class AnimLifecycleTest(_AnimFixture):
+    """取消 / 销毁：动画的尾巴不能落到已经不存在的控件上。"""
+
+    def test_second_visit_with_same_data_does_not_replay(self):
+        """签名没变就别再播：每次点导航都交 1s 动画税是另一种烦。"""
+        self.page.refresh()
+        self._pump(1300)
+        pct, done, _ = self._hero()
+        self.assertEqual(pct.cget("text"), "67%")
+        self.page.refresh()                      # 同一份数据，第二次进
+        pct, done, _ = self._hero()
+        self.assertEqual(pct.cget("text"), "67%", "数据没变还从 0 重播")
+        self.assertEqual(self.page._bars, [], "数据没变却登记了动画")
+
+    def test_changed_data_replays(self):
+        self.page.refresh()
+        self._pump(1300)
+        spare = [it for it in self.fakes
+                 if not self.cfg.get_category(it.path, it.name)][0]
+        self.cfg.assign(spare.path, "工具")      # 归类数变了
+        self.page.refresh()
+        pct, _, _ = self._hero()
+        self.assertEqual(pct.cget("text"), "0%", "数据变了却不重播")
+        self._pump(1400)
+        self.assertEqual(self._hero()[0].cget("text"), "83%")
+
+    def test_manual_refresh_always_plays(self):
+        """工具栏那颗「刷新」是显式动作：数据没变也要看见它重算。"""
+        self.page.refresh()
+        self._pump(1300)
+        self.page.refresh(animate=True)
+        self.assertEqual(self._hero()[0].cget("text"), "0%")
+
+    def test_hide_mid_animation_cancels_and_freezes(self):
+        self.page.refresh()
+        self._pump(120)
+        pct, done, _ = self._hero()
+        before = (pct.cget("text"), done.cget("text"))
+        self.page.on_hide()
+        for cv in self.page._bars:
+            self.assertIsNone(cv._bar_job, "切页没把排队中的 after 取消掉")
+        self._pump(800)
+        self.assertEqual((pct.cget("text"), done.cget("text")), before,
+                         "切页之后还在继续数")
+
+    def test_destroy_mid_animation_raises_nothing(self):
+        """页面在动画中途被销毁（换主题 / 强制重建）：回调必须自己闭嘴。"""
+        errors = []
+        self.app.report_callback_exception = lambda *a: errors.append(a[-1])
+        self.page.refresh()
+        self._pump(150)
+        bars = list(self.page._bars)
+        self.assertTrue(bars, "没登记到动画，这条用例空转")
+        self.page.destroy()
+        self._pump(1000)                         # 让残留的 after 全部跑到点
+        self.assertEqual(errors, [], "动画回调碰到已销毁的控件：%r" % errors[:1])
+        for cv in bars:
+            self.assertFalse(cv.winfo_exists(), "条没跟着页面一起销毁")
+
+    def test_refresh_mid_animation_leaves_no_old_job(self):
+        self.page.refresh()
+        self._pump(150)
+        old = list(self.page._bars)
+        self.page.refresh()                      # 同一页再建一次
+        for cv in old:
+            self.assertFalse(cv.winfo_exists(), "旧一轮的条没销毁")
+        self._pump(1400)
+        pct, done, _ = self._hero()
+        self.assertEqual(pct.cget("text"), "67%", "第二轮没落定")
 
 
 if __name__ == "__main__":

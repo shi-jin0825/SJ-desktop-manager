@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.12"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.13"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -1526,18 +1526,32 @@ def _shares(values, total):
     return out
 
 
+def _alive(*widgets):
+    """动画回调里判活：这一页可能已经被重建或销毁，标签会先一步消失。
+
+    destroy 之后 `winfo_exists()` 抛 TclError（invalid command name），
+    所以判断本身也要包起来——否则「保护」自己就成了新的崩溃点。
+    """
+    try:
+        return all(w.winfo_exists() for w in widgets)
+    except tk.TclError:
+        return False
+
+
 class StatsPage(BasePage):
     key = "stats"
     title = "数据统计"
-
     # 名称列上限（约 8 个汉字）：分类名是用户自己起的，长的能写一整句。
     # 不封顶的话一个长名会把轨道推到屏幕中间，十几行的条全都不一样长。
     NAME_CAP = px(120)
 
     def _build(self):
-        self._toolbar([("refresh", "刷新", self.refresh)])
+        # 手动刷新（工具栏那颗）算显式动作：数据没变也让人看见它重算了一遍
+        self._toolbar([("refresh", "刷新", lambda: self.refresh(animate=True))])
         self.body = self._scroll_body().body
         self._bars = []
+        self._sig = None        # 上一次「真正显示出来」的数据签名
+        self._anim = False
         self.refresh()
 
     def on_hide(self):
@@ -1549,7 +1563,14 @@ class StatsPage(BasePage):
         """只有当前页才播入场动画：_build 阶段页面还没上屏，宽度是 1。"""
         return getattr(self.app, "current_page", None) is self
 
-    def refresh(self):
+    def refresh(self, animate=None):
+        """重建整页。animate=None 自动判断，True 强制播，False 强制不播。
+
+        自动判断看的是「数据签名」：本页每次切回来都会重建，数据一个字没变
+        还照播一遍 1s，就等于每次点导航都交一次动画税。签名只取会动的那几
+        项（总数 / 已归类 / 各分类计数 / 三种类型计数），专注与计划那几块
+        不在其中——它们变了也不影响这一页的主叙事，没必要为它们重播。
+        """
         c = self.C
         cancel_bar_animations(self._bars)
         self._bars = []
@@ -1564,6 +1585,16 @@ class StatsPage(BasePage):
         counts = self.cfg.category_counts(items)
         done = sum(counts.values())
         total = len(items)
+        kind_counts = [(k, sum(1 for i in items if i.kind == k))
+                       for k in ("shortcut", "dir", "file")]
+
+        sig = (total, done, tuple(sorted(counts.items())), tuple(kind_counts))
+        showing = self._animated()
+        changed = sig != self._sig
+        if showing:
+            self._sig = sig      # 只记真的显示过的数据，构造期那次不算
+        self._anim = bool(total) and showing and (changed or animate is True)
+        animated = self._anim
 
         # 概览：一张卡把「整理进度」讲完
         #
@@ -1589,28 +1620,63 @@ class StatsPage(BasePage):
         # 28pt 与 11pt 的 descent 不一样，直接 side="left" 是「垂直居中」：
         # 小字会浮在大字基线上方 9px。按 ascent 之差补 padding 才落在同一条线
         lift = max(0, f_hero.metrics("ascent") - f_sm.metrics("ascent"))
-        tk.Label(num_row, text=(f"{rate * 100:.0f}%" if total else "—"),
-                 bg=c["card"],
-                 fg=c["accent"] if total else c["text_3"],
-                 font=font(FS["hero"], "bold"),
-                 anchor="w").pack(side="left", anchor="n")
-        tk.Label(num_row,
-                 text=(f"已归类 {done} / {total} 项" if total
-                       else "桌面暂无项目"),
-                 bg=c["card"], fg=c["text_3"], font=font(FS["sm"]),
-                 anchor="w").pack(side="left", anchor="n",
-                                  padx=(SP["sm"], SP["none"]), pady=(lift, 0))
+
+        # 大卡上的数字跟着条一起「数」上去：只让条慢慢长、数字一上来就是
+        # 终值，等于先给结论再补过程，看不出在算。不播动画时（构造、换主题
+        # 重排、数据没变的二次进入）k0 直接取 1，就是终值，不会停在半路。
+        k0 = 0.0 if animated else 1.0
+
+        # 百分比留一个固定宽度的槽：28pt 的 "0%" 和 "100%" 差 30 多像素，
+        # 不留槽的话右边「已归类 N / M 项」会在数这一秒里被一路推着走，
+        # 看着就像页面在抖。左对齐 + 定宽 = 左边缘钉死，数字往右长。
+        pct_w = f_hero.measure("100%") + px(2)
+        pct_slot = tk.Frame(num_row, bg=c["card"], width=pct_w,
+                            height=f_hero.metrics("linespace"))
+        pct_slot.pack(side="left", anchor="n")
+        pct_slot.pack_propagate(False)
+        rate_lab = tk.Label(pct_slot,
+                            text=(f"{rate * 100 * k0:.0f}%" if total else "—"),
+                            bg=c["card"],
+                            fg=c["accent"] if total else c["text_3"],
+                            font=font(FS["hero"], "bold"), anchor="w",
+                            bd=0, padx=SP["none"])
+        rate_lab.pack(fill="both", expand=True)
+        done_lab = tk.Label(num_row,
+                            text=(f"已归类 {int(done * k0 + 0.5)} / {total} 项"
+                                  if total else "桌面暂无项目"),
+                            bg=c["card"], fg=c["text_3"], font=font(FS["sm"]),
+                            anchor="w")
+        done_lab.pack(side="left", anchor="n",
+                      padx=(SP["sm"], SP["none"]), pady=(lift, 0))
+        # 「全部归类完毕」是数完才该出现的评语：先建好、留空，等 k 到 1 再写。
+        # 一开始就写上去，会和「0%」并排自相矛盾。
+        all_lab = None
         if total and done >= total:
-            tk.Label(num_row, text="· 全部归类完毕", bg=c["card"],
-                     fg=c["ok"], font=font(FS["sm"]), anchor="w").pack(
-                side="left", anchor="n", padx=(SP["xs"], SP["none"]),
-                pady=(lift, 0))
+            all_lab = tk.Label(num_row,
+                               text=("· 全部归类完毕" if k0 >= 1.0 else ""),
+                               bg=c["card"], fg=c["ok"], font=font(FS["sm"]),
+                               anchor="w")
+            all_lab.pack(side="left", anchor="n",
+                         padx=(SP["xs"], SP["none"]), pady=(lift, 0))
+
+        def tick(k):
+            """条走到哪儿，数字数到哪儿（同一个时钟，保证不会错位）。"""
+            if not _alive(rate_lab, done_lab):
+                return
+            rate_lab.config(text=f"{rate * 100 * k:.0f}%")
+            done_lab.config(text=f"已归类 {int(done * k + 0.5)} / {total} 项")
+            if all_lab is not None and k >= 1.0:
+                all_lab.config(text="· 全部归类完毕")
+
         if total:
             bar_row = tk.Frame(card, bg=c["card"])
             bar_row.pack(fill="x", pady=(SP["none"], SP["xs"]))
+            # 大卡这条跑 1000ms，比下面各行的轨道（620ms）慢一档：它带着
+            # 28pt 的大数字一起数，收尾要落在最后一行长完之后一点，整页
+            # 有个「先算完总数、再铺明细」的顺序，而不是同时停住。
             stat_bar(bar_row, rate, c, width=px(240), stretch=True,
-                     padx=SP["none"], animate=self._animated(),
-                     anim_sink=self._bars)
+                     padx=SP["none"], animate=animated,
+                     anim_sink=self._bars, anim_ms=1000, on_progress=tick)
         # 0 项时不再补一句「放点东西到桌面…」：紧接着的分布区本来就会为空，
         # 概览卡已经把「桌面暂无项目」说清楚了，再写一行反而像引导文案。
 
@@ -1625,9 +1691,7 @@ class StatsPage(BasePage):
             empty = [n for n, v in cats if not v]
             un = total - done
             shares = _shares([v for _, v in shown] + ([un] if un else []), total)
-            kinds = [(KIND_LABEL.get(k, k),
-                      sum(1 for i in items if i.kind == k))
-                     for k in ("shortcut", "dir", "file")]
+            kinds = [(KIND_LABEL.get(k, k), v) for k, v in kind_counts]
             shown_k = [(n, v) for n, v in kinds if v]
             empty_k = [n for n, v in kinds if not v]
 
@@ -1708,10 +1772,10 @@ class StatsPage(BasePage):
     def _play_bars(self):
         if not self._bars:
             return
-        if self._animated():
+        if self._anim:
             play_bar_animations(self._bars)
         else:
-            for cv in self._bars:          # 页面没上屏：直接画满，别留一堆定时器
+            for cv in self._bars:          # 兜底：登记了却不该动，直接画满
                 try:
                     cv._bar_paint_full()
                     cv._bar_done = True
@@ -1744,21 +1808,35 @@ class StatsPage(BasePage):
                          fg=c["warn"] if tone == "warn" else c["text"],
                          font=font(FS["sm"]), anchor="w")
         label.grid(row=self._row_i, column=0, sticky="w", pady=gap)
+        p = pct if pct is not None else (int(round(n * 100.0 / total))
+                                         if total else 0)
+        # 数字和轨道走同一个时钟：条长到一半，右边的「项 / 百分比」也该是
+        # 一半。两列都是右对齐 + 定宽（grid minsize 撑住），位数从 1 位变 2
+        # 位时右端不动，所以数数不会把这四列挤歪。
+        k0 = 0.0 if self._anim else 1.0
+        count_lab = tk.Label(self._table, text=f"{int(n * k0 + 0.5)} 项",
+                             bg=c["app_bg"], fg=c["text_3"],
+                             font=font(FS["sm"]), anchor="e")
+        count_lab.grid(row=self._row_i, column=2, sticky="e", pady=gap)
+        pct_lab = tk.Label(self._table, text=f"{int(p * k0 + 0.5)}%",
+                           bg=c["app_bg"],
+                           fg=c["text"] if n else c["text_muted"],
+                           font=font(FS["sm"]), anchor="e")
+        pct_lab.grid(row=self._row_i, column=3, sticky="e",
+                     padx=(SP["sm"], SP["none"]), pady=gap)
+
+        def tick(k, n=n, p=p, count_lab=count_lab, pct_lab=pct_lab):
+            if not _alive(count_lab, pct_lab):
+                return
+            count_lab.config(text=f"{int(n * k + 0.5)} 项")
+            pct_lab.config(text=f"{int(p * k + 0.5)}%")
+
         stat_bar(self._table, (n / total) if total else 0, c, width=px(120),
                  stretch=True,
                  grid_opts=dict(row=self._row_i, column=1, sticky="ew",
                                 padx=(SP["md"], SP["lg"]), pady=gap),
-                 tone=tone, animate=self._animated(), anim_sink=self._bars)
-        p = pct if pct is not None else (int(round(n * 100.0 / total))
-                                         if total else 0)
-        tk.Label(self._table, text=f"{n} 项", bg=c["app_bg"], fg=c["text_3"],
-                 font=font(FS["sm"]), anchor="e").grid(
-            row=self._row_i, column=2, sticky="e", pady=gap)
-        tk.Label(self._table, text=f"{p}%", bg=c["app_bg"],
-                 fg=c["text"] if n else c["text_muted"],
-                 font=font(FS["sm"]), anchor="e").grid(
-            row=self._row_i, column=3, sticky="e",
-            padx=(SP["sm"], SP["none"]), pady=gap)
+                 tone=tone, animate=self._anim, anim_sink=self._bars,
+                 on_progress=tick)
         self._row_i += 1
 
     def _footnote(self, text):
