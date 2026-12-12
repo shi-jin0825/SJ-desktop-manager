@@ -1,0 +1,30 @@
+# 构建镜像时不需要的本地文件
+
+.git
+.github
+.gitignore
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# 用户数据与日志：绝不能打进镜像（会带上我本机的分类和倒计时）
+config.json
+config.json.bak
+config.json.tmp
+config.json.corrupt-*
+logs/
+
+# 打包产物
+build/
+dist/
+*.spec
+
+# Windows 启动脚本
+run.bat
+
+# 调试用的截图与探针（工作副本里可能有）
+*.miora
+probe_*.py
+tmp_event.py

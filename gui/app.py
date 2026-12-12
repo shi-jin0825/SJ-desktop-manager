@@ -1369,7 +1369,84 @@ class App(tk.Tk):
             return {"ok": True, "page": key,
                     "message": "已打开「%s」" % PAGE_LABELS.get(key, key)}
 
+        if name == "propose_assign":
+            return self._ai_propose_assign(args)
+
         return {"ok": False, "error": "不支持的动作：%s" % name}
+
+    # ---------------- AI 归类提案（写盘前必须用户确认） ----------------
+    def _ai_propose_assign(self, args):
+        """算出「哪些项要归到哪个分类」，**不写盘**，挂到待确认列表等界面画卡片。
+
+        模型拿到的是 status=awaiting_confirmation，措辞里明确要求它不要说
+        「已经归好了」——真写盘发生在用户点「应用」之后（`_ai_apply_assign`）。
+        """
+        from core.ai_assign import build_proposal
+
+        items = getattr(self, "_ai_items_cache", None) or self._ai_items()
+        try:
+            prop = build_proposal(self.cfg, items, args.get("category"),
+                                  args.get("items"))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+        pending = getattr(self, "_ai_pending", None)
+        if pending is None:
+            pending = self._ai_pending = []
+        prop["id"] = "assign-%d" % (len(pending) + 1)
+        prop["state"] = "pending"
+        pending.append(prop)
+
+        cat = prop["category"]
+        if prop["total"] <= 0:
+            return {"ok": True, "status": "nothing_to_do", "total": 0,
+                    "category": cat,
+                    "message": "没有需要改的项目，可能它们已经在「%s」里了" % cat}
+        return {"ok": True, "status": "awaiting_confirmation",
+                "total": prop["total"], "category": cat,
+                "message": "已生成提案：把 %d 个项目归到「%s」。界面已经弹出确认"
+                           "卡片，等用户点「应用」才会真正生效——用户点之前不要"
+                           "说已经归好了。" % (prop["total"], cat)}
+
+    def _ai_apply_assign(self, prop):
+        """用户点了「应用」：真正写 config.json（卡片按钮直接调，已在主线程）。"""
+        paths = [c["path"] for c in (prop.get("changes") or [])]
+        n = self.cfg.assign_batch(paths, prop["category"]) if paths else 0
+        prop["state"] = "applied"
+        prop["applied"] = n
+        self._ai_refresh_pages()
+        return n
+
+    def _ai_undo_assign(self, prop):
+        """撤销刚才那次归类：逐项还原（原本未分类的摘掉，不是写成空分类名）。"""
+        pairs = [(c["path"], c["old"]) for c in (prop.get("changes") or [])]
+        n = self.cfg.restore_batch(pairs)
+        prop["state"] = "undone"
+        self._ai_refresh_pages()
+        return n
+
+    def _ai_refresh_pages(self):
+        """归类后让各页面按最新配置重新解析分类。
+
+        `DesktopPage.refresh(rescan=False)` 会重新 `cfg.get_category()` 回填
+        `item.category`，所以不必重扫桌面（扫描要几百毫秒）。分类页 / 统计页
+        的 refresh 不接受 rescan 参数，退化成无参调用。
+
+        刷新失败不能影响归类结果本身——数据已经落盘了，界面最多慢一拍。
+        """
+        for page in (getattr(self, "_pages", None) or {}).values():
+            refresh = getattr(page, "refresh", None)
+            if not callable(refresh):
+                continue
+            try:
+                refresh(rescan=False)
+            except TypeError:          # 该页 refresh 不收 rescan
+                try:
+                    refresh()
+                except Exception:
+                    pass
+            except Exception:
+                pass
 
     def _retint_ai_dialog(self):
         """主界面换主题后，让对话窗按新配色重建（聊天记录保留）。"""
@@ -1407,6 +1484,9 @@ class App(tk.Tk):
         def _worker():
             from core.ai_client import DEFAULT_SYSTEM_PROMPT, ask_ai
             items = self._ai_items()      # 一次扫描，快照与查询工具共用
+            # 归类提案要在主线程算（_ai_do），主线程重扫桌面会卡界面，
+            # 所以把这一份扫描结果留给他复用。
+            self._ai_items_cache = items
             ctx = self.ai_context_snapshot(items) if context is None else context
             tool_schema = tool_runner = None
             if tools:
@@ -1420,7 +1500,9 @@ class App(tk.Tk):
                         return action_run(name, arguments)
                     return query_run(name, arguments)
 
-                tool_schema = ai_actions.tool_schemas(self.pomo_minutes)
+                # 把用户现有分类名注入 schema，模型才不会现编分类名
+                tool_schema = ai_actions.tool_schemas(self.pomo_minutes,
+                                                      self.cfg.categories)
             answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT,
                             ctx, tools=tool_schema, tool_runner=tool_runner,
                             history=history)

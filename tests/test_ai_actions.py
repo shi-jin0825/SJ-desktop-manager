@@ -12,10 +12,11 @@ from core import ai_actions
 
 
 class TestSchemas(unittest.TestCase):
-    def test_four_actions(self):
+    def test_action_list(self):
         names = [t["function"]["name"] for t in ai_actions.TOOLS]
         self.assertEqual(names, ["set_theme", "start_pomodoro",
-                                 "stop_pomodoro", "open_page"])
+                                 "stop_pomodoro", "open_page",
+                                 "propose_assign"])
 
     def test_all_tools_merge_queries_and_actions(self):
         from core.ai_tools import TOOLS as QUERIES
@@ -173,6 +174,80 @@ class TestRunner(unittest.TestCase):
         out = json.loads(self._runner("done")("stop_pomodoro", ""))
         self.assertTrue(out["ok"])
         self.assertEqual(out["result"], "done")
+
+
+class TestProposeAssign(unittest.TestCase):
+    """归类提案的入口校验。这里是唯一闸门：参数不对就绝不进 dispatch。"""
+
+    def test_category_required(self):
+        for blank in ({}, {"category": ""}, {"category": "   "},
+                      {"items": ["a.txt"]}):
+            with self.assertRaises(ValueError) as ctx:
+                ai_actions.validate(ai_actions.PROPOSE_ASSIGN, blank)
+            self.assertIn("category", str(ctx.exception))
+
+    def test_items_default_to_none(self):
+        """不传 items = 所有未分类项，校验层统一成 None 交给 ai_assign 处理。"""
+        for args in ({"category": "办公"},
+                     {"category": "办公", "items": []},
+                     {"category": "办公", "items": ""},
+                     {"category": "办公", "items": None}):
+            clean = ai_actions.validate(ai_actions.PROPOSE_ASSIGN, args)
+            self.assertEqual(clean, {"category": "办公", "items": None})
+
+    def test_single_string_tolerated(self):
+        clean = ai_actions.validate(ai_actions.PROPOSE_ASSIGN,
+                                    {"category": "办公", "items": "QQ"})
+        self.assertEqual(clean["items"], ["QQ"])
+
+    def test_names_trimmed_and_deduped(self):
+        clean = ai_actions.validate(ai_actions.PROPOSE_ASSIGN, {
+            "category": " 办公 ", "items": [" QQ ", "QQ", "", "WeChat"]})
+        self.assertEqual(clean["category"], "办公")
+        self.assertEqual(clean["items"], ["QQ", "WeChat"])
+
+    def test_bad_items_type_rejected(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.PROPOSE_ASSIGN,
+                                {"category": "办公", "items": 42})
+
+    def test_runner_reports_validation_error_as_json(self):
+        """校验失败要变成 ok=false 喂回模型，不能让整轮对话炸掉。"""
+        def dispatch(_n, _a):
+            raise AssertionError("校验没拦住，dispatch 不该被调用")
+
+        run = ai_actions.make_runner(dispatch)
+        out = json.loads(run(ai_actions.PROPOSE_ASSIGN, '{"items": ["a"]}'))
+        self.assertFalse(out["ok"])
+        self.assertIn("category", out["error"])
+
+    def test_schema_includes_categories_as_enum(self):
+        """把用户现有分类注入 enum：模型才不会现编「开发工具」这种名字。"""
+        tools = ai_actions.tool_schemas(45, ["工具", "办公"])
+        tool = [t for t in tools
+                if t["function"]["name"] == ai_actions.PROPOSE_ASSIGN][0]
+        prop = tool["function"]["parameters"]["properties"]["category"]
+        self.assertEqual(prop["enum"], ["工具", "办公"])
+        self.assertIn("工具 / 办公", tool["function"]["description"])
+
+    def test_schema_without_categories_has_no_enum(self):
+        """没有分类时不能塞空 enum —— 那会让整个 schema 非法。"""
+        tools = ai_actions.tool_schemas(45, [])
+        tool = [t for t in tools
+                if t["function"]["name"] == ai_actions.PROPOSE_ASSIGN][0]
+        self.assertNotIn("enum",
+                         tool["function"]["parameters"]["properties"]["category"])
+
+    def test_global_tools_not_polluted(self):
+        """tool_schemas 必须深拷贝：改它不能污染 ALL_TOOLS（下次请求就带错了）。"""
+        ai_actions.tool_schemas(45, ["办公"])
+        tool = [t for t in ai_actions.ALL_TOOLS
+                if t["function"]["name"] == ai_actions.PROPOSE_ASSIGN][0]
+        self.assertNotIn("enum",
+                         tool["function"]["parameters"]["properties"]["category"])
+
+    def test_is_action_recognizes_propose_assign(self):
+        self.assertTrue(ai_actions.is_action(ai_actions.PROPOSE_ASSIGN))
 
 
 if __name__ == "__main__":

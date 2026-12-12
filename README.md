@@ -75,7 +75,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 | **全局交互** | 侧边栏实时搜索（输入即过滤、回车打开首项）；可自定义全局热键（默认 `Ctrl+Alt+M`）在窗口隐藏时一键呼出；浅色 / 深色主题全界面统一换色并持久化，切换时新配色从顶栏按钮位置圆形扩散铺满整页 |
 | **桌面宠物「墨墨」** | 独立悬浮窗口，具备抓取甩出、重力下落、撞墙反弹、落地 Q 弹压缩的物理表现；单击摸头开心、连点害羞；CPU 高时冒汗、内存不足时疲惫、网速快时奔跑，并以头顶气泡提示 |
 | **时间管理** | 日程计划（可选日期 / 不限日期，按逾期 → 今天 → 未来 → 无日期排序，支持拖拽）、倒数日（每年循环 + 完成度进度条）、番茄钟（重启恢复、离线补签、秒级暂停、多轮休息阶段、声音 + 任务栏闪烁 + 隐藏自动唤起） |
-| **AI 助手** | 顶栏星芒按钮唤起对话窗，接入智谱 `glm-4-flash`；每次提问自动注入「桌面状态快照」（分类与数量、未分类清单、所在页面），能直接回答「还有几个没整理」；支持 function calling：查询（`count_uncategorized` / `list_by_category`）与动作（`set_theme` / `start_pomodoro` / `stop_pomodoro` / `open_page`）——说一句「切深色」「设个番茄钟」「打开统计」就真的执行；支持多轮对话（自动带最近 8 轮历史，追问「就是桌面上那些」不会失忆）；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
+| **AI 助手** | 顶栏星芒按钮唤起对话窗，接入智谱 `glm-4-flash`；每次提问自动注入「桌面状态快照」（分类与数量、未分类清单、所在页面），能直接回答「还有几个没整理」；支持 function calling：查询（`count_uncategorized` / `list_by_category`）与动作（`set_theme` / `start_pomodoro` / `stop_pomodoro` / `open_page`）——说一句「切深色」「设个番茄钟」「打开统计」就真的执行；支持多轮对话（自动带最近 8 轮历史，追问「就是桌面上那些」不会失忆）；支持归类提案——「把没整理的都归到办公」会生成一张**待确认卡片**，用户点「应用」才写盘、点「撤销」可回退，模型无法直接改你的数据；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
 | **数据统计与管理** | 桌面项目总数、归类覆盖率、类型分布，以及专注轮数、累计时长、计划完成率；配置支持导出 / 导入（校验 + 自动备份）/ 清理 |
 
 ---
@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 12 个测试文件，312 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 13 个测试文件，343 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -279,7 +279,7 @@ python main.py
 python -m unittest discover -s tests -v
 ```
 
-预期输出 `Ran 62 tests ... OK`。GUI 冒烟测试在无显示环境下会自动跳过（`skipped`），不影响结果。
+预期输出 `Ran 343 tests ... OK`。GUI 冒烟测试在无显示环境下会自动跳过（`skipped`），不影响结果。
 
 ### 6. 打包为单文件 exe
 
@@ -291,6 +291,48 @@ python tools/build_exe.py
 
 > ⚠️ **改完源码必须重新打包**：exe 里固化的是打包那一刻的代码，`git pull` 或修改 `gui/` 都不会影响已经生成的 exe。界面改了却"打开还是老样子"，先看 exe 的修改时间，再重跑一次上面的命令。
 
+### 7. Docker 镜像（Linux 服务器）
+
+> ⚠️ **先说清楚**：这是个 **Tkinter 图形界面**程序，不是 web 服务。镜像的正当用途是
+> 在 CI 里跑测试、验证这份源码能在 Linux 上装好跑通、以及无头冒烟。
+> `docker run` **不会**给你弹出窗口——要看到界面需要 X11 / VNC / Wayland 转发。
+
+```bash
+# 构建。构建阶段会自动跑一遍全量测试，测试不过则构建直接失败。
+docker build -t momo:latest .
+
+# ARM 服务器（鲲鹏 / 飞腾 / Ampere）
+docker build --platform linux/arm64 -t momo:latest .
+
+# 默认命令：跑一次全量测试，退出码就是结果（适合 CI / 一次性任务）
+docker run --rm momo:latest
+
+# 带上 AI 能力：Key 通过环境变量传入，不落进镜像
+docker run --rm -e ZHIPU_API_KEY=你的key momo:latest
+
+# 无头冒烟：用镜像里装好的 xvfb 起虚拟显示，确认真能创建窗口
+docker run --rm momo:latest xvfb-run -a python -c \
+  "import tkinter; r=tkinter.Tk(); print('window ok', r.winfo_screenwidth(), r.winfo_screenheight()); r.destroy()"
+```
+
+**两个容易踩的点**：
+
+1. **tkinter 要单独装**。`python:3.11-slim` 不带 Tk，而 Debian 的 `python3-tk` 会把 `_tkinter` 装到 `/usr/lib/python3.11/lib-dynload`——那**不在**官方镜像 Python 的 `sys.path` 上。Dockerfile 里复制到了 `/usr/local/lib/python3.11/lib-dynload`，并在构建期用 `import tkinter` 断言过。换基础镜像的 Python 版本时，这两处要一起改，否则运行时才报 `ModuleNotFoundError: _tkinter`。
+2. **中文字体**。缺 `fonts-wqy-zenhei` 时界面中文全是方块（本机 Windows 不会暴露这个问题）。镜像里已装。
+
+**用户数据要挂出来**。分类与倒计时写在 `config.json`，日志在 `logs/`，容器重建会丢：
+
+```bash
+mkdir -p /srv/momo/logs && touch /srv/momo/config.json
+docker run --rm \
+  -v /srv/momo/config.json:/app/config.json \
+  -v /srv/momo/logs:/app/logs \
+  -e ZHIPU_API_KEY=你的key \
+  momo:latest
+```
+
+容器内以 `momo`（uid 1000）运行，宿主目录需对该 uid 可写，否则会退回"配置只读、不落盘"的模式。
+
 ---
 
 ## 项目结构
@@ -300,6 +342,8 @@ SJ-desktop-manager/
 ├── main.py                  # 入口：DPI 感知 → 启动 App
 ├── run.bat                  # 免配置启动器（自动探测 Python）
 ├── requirements.txt         # 声明零第三方依赖
+├── Dockerfile               # Linux 镜像（装 tkinter / 中文字体 / xvfb，构建期自检）
+├── .dockerignore            # 排除 .git / config.json / logs / 缓存
 │
 ├── core/                    # 领域层：纯逻辑，禁止 import tkinter
 │   ├── config.py            #   配置原子写 / 备份 / 损坏隔离 / 迁移
@@ -324,7 +368,7 @@ SJ-desktop-manager/
 │   ├── navicons.py          #   侧边栏线性图标
 │   └── category_ops.py      #   分类交互编排
 │
-├── tests/                   # 312 项自动化测试
+├── tests/                   # 343 项自动化测试
 │   ├── test_core.py         #   配置 / 扫描 / 倒计时 / 撤销
 │   ├── test_ai_client.py    #   AI 客户端错误分支（含 Mock 网络）
 │   ├── test_gui.py          #   GUI 冒烟
@@ -612,7 +656,7 @@ core/                domain layer, tkinter-free and unit-testable
   hotkey.py undo.py countdown.py dpi.py
 gui/                 presentation layer (tkinter)
   app.py pages.py widgets.py pet.py theme.py tokens.py fonts.py navicons.py
-tests/               312 tests: core logic, AI errors, context, history, tools + actions
+tests/               343 tests: core logic, AI errors, context, history, tools, assign
 tools/               build and asset-generation scripts (not shipped)
 assets/              screenshots, icons, pet sprites
 .github/workflows/   CI: 2 operating systems x 4 Python versions

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI 可调用的「动作」——让对话能操作界面（切主题、开番茄钟、翻页）。
+"""AI 可调用的「动作」——让对话能操作界面（切主题、开番茄钟、翻页、提出归类）。
 
 与 `core/ai_tools.py` 的分工：
     * ai_tools    只读查询，返回值就是答案；
@@ -10,8 +10,12 @@
 真正的跨线程调度（after + Event 等待）在 `gui/app.py` 的 `run_on_main`。
 这样本模块保持纯逻辑，可以无 GUI 单测。
 
-只放「可逆、不弹窗、不写用户数据」的动作。归类、删文件这类必须用户点确认的，
-一律不做成工具——模型不该有直接改用户数据的权限。
+写用户的权限边界
+----------------
+**模型不得直接改用户数据。** 但「归类」是产品的核心功能，完全不给也说不通，
+于是拆成提案：`propose_assign` 只算「哪些项会变成哪个分类」，产出交给界面渲染
+成一张待确认卡片，用户点「应用」后才真正写 config.json，并且可撤销。
+所以这个函数是安全的：它本身没有任何写操作。
 """
 import copy
 import json
@@ -22,6 +26,7 @@ SET_THEME = "set_theme"
 START_POMO = "start_pomodoro"
 STOP_POMO = "stop_pomodoro"
 OPEN_PAGE = "open_page"
+PROPOSE_ASSIGN = "propose_assign"
 
 # 页面 key -> 中文名。与 gui/app.py 的 NAV_ITEMS 一一对应（有测试卡一致性）。
 PAGES = {
@@ -118,28 +123,65 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": PROPOSE_ASSIGN,
+            "description": (
+                "把桌面项目归到某个分类。**这个函数不会立刻改动数据**：它只会生成"
+                "一张待确认卡片，用户点「应用」后才真正归档，所以你可以放心调用。"
+                "用户说「把这几个归到办公」「帮我把没整理的都放工具里」「把它们"
+                "整理到娱乐」这类要求时调用。"
+                "category 必须是用户已经有的分类（不能临时新建）；items 传桌面项目的"
+                "名字，就是快照或 list_by_category 里看到的那个名字。"
+                "items 留空表示把所有**未分类**的项目都归到这个分类——"
+                "用户说「没整理的都归到 X」时就这样传，不要自己一个个列名字。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string",
+                                 "description": "目标分类名，必须是已有分类"},
+                    "items": {"type": "array", "items": {"type": "string"},
+                              "description": "要归类的项目名字列表；"
+                                             "留空=所有未分类的项目"},
+                },
+                "required": ["category"],
+            },
+        },
+    },
 ]
 
 # 交给模型看的完整工具表：查询 + 动作
 ALL_TOOLS = list(QUERY_TOOLS) + TOOLS
 
-ACTION_NAMES = frozenset((SET_THEME, START_POMO, STOP_POMO, OPEN_PAGE))
+ACTION_NAMES = frozenset((SET_THEME, START_POMO, STOP_POMO, OPEN_PAGE,
+                          PROPOSE_ASSIGN))
 
 
-def tool_schemas(pomo_default=None) -> list:
+def tool_schemas(pomo_default=None, categories=None) -> list:
     """本次请求要用的工具表（深拷贝，绝不改 ALL_TOOLS）。
 
-    为什么要把「用户当前默认时长」写进描述：只说「不填用默认时长」，模型
-    会自行脑补成 25 分钟（番茄工作法的经典值），把用户在设置页填的 45 悄悄
-    改掉。给它一个具体数字，它才会老老实实留空让应用用默认值。
+    两处「把当前状态写进描述」的处理，都是为了少让模型自己猜：
+
+    * 番茄钟默认时长：只说「不填用默认时长」，模型会自行脑补成 25 分钟
+      （番茄工作法的经典值），把用户在设置页填的 45 悄悄改掉。给它具体数字，
+      它才会老实留空。
+    * 已有分类名：注入成 `category` 的 enum。不给的话模型会现编一个
+      「开发工具」「办公软件」之类的名字，然后被校验拦下来，白白多一轮往返。
     """
     tools = copy.deepcopy(ALL_TOOLS)
-    if pomo_default:
-        for t in tools:
-            if t["function"]["name"] == START_POMO:
-                t["function"]["description"] += (
-                    "用户当前设置的默认时长是 %d 分钟：用户没说分钟数时"
-                    "不要传 minutes，应用会自动用它。" % int(pomo_default))
+    cats = [str(c) for c in (categories or ()) if str(c).strip()]
+    for t in tools:
+        fn = t["function"]
+        if fn["name"] == START_POMO and pomo_default:
+            fn["description"] += (
+                "用户当前设置的默认时长是 %d 分钟：用户没说分钟数时"
+                "不要传 minutes，应用会自动用它。" % int(pomo_default))
+        if fn["name"] == PROPOSE_ASSIGN and cats:
+            fn["parameters"]["properties"]["category"]["enum"] = cats
+            fn["description"] += ("用户现有的分类是：%s。category 只能从这些里面选。"
+                                  % " / ".join(cats))
     return tools
 
 
@@ -185,6 +227,25 @@ def validate(name: str, args: dict) -> dict:
             raise ValueError("page 只能是 %s 之一（收到 %r）"
                              % (" / ".join(PAGES), raw))
         return {"page": page}
+
+    if name == PROPOSE_ASSIGN:
+        category = str(args.get("category", "")).strip()
+        if not category:
+            raise ValueError("category 不能为空，必须是已有分类之一")
+        raw = args.get("items")
+        if raw is None or raw == "":
+            return {"category": category, "items": None}
+        if isinstance(raw, str):           # 容错：模型把单个名字当字符串传
+            raw = [raw]
+        if not isinstance(raw, (list, tuple)):
+            raise ValueError("items 必须是项目名字的数组（收到 %r）" % (raw,))
+        names = []
+        for x in raw:
+            s = str(x or "").strip()
+            if s and s not in names:
+                names.append(s)
+        # 空数组等价于「所有未分类项」，与不传 items 同义
+        return {"category": category, "items": names or None}
 
     raise ValueError("未知函数：%s" % name)
 

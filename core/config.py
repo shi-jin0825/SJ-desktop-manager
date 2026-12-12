@@ -369,6 +369,30 @@ class ConfigManager:
             self.save()
         return n
 
+    def restore_batch(self, changes) -> int:
+        """把一批归类还原成各自原来的样子，一次 save。
+
+        :param changes: [(path, old_category)]；old 为空字符串表示原本未分类
+                        （要把它从 assignments 里摘掉，而不是写成空分类名）。
+
+        为什么单独做而不是复用 assign_batch / unassign_batch：那样要按「原来
+        有没有分类」分成两组、调两次 save，中间任一次失败就留下半改状态。
+        撤销是「把话说回去」的操作，必须一次落盘。
+        """
+        n = 0
+        for path, old in (changes or ()):
+            if not path:
+                continue
+            key = item_key(path)
+            if old:
+                self.data["assignments"][key] = old
+            else:
+                self.data["assignments"].pop(key, None)
+            n += 1
+        if n:
+            self.save()
+        return n
+
     def migrate_assignments(self, items) -> int:
         """扫描后调用：把旧版「文件名 key」批量换成路径 key，返回迁移条数。"""
         moved = 0

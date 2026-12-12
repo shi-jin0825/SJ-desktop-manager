@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.23"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.24"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2531,6 +2531,8 @@ class AIChatDialog(tk.Toplevel):
         self.after(50, self._entry.focus_set)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.deiconify()        # 内容就位才露面（见开头 withdraw）
+        # 上次关窗前没处理的提案还挂在 App 上，重开时要能看见
+        self.after(0, self._flush_cards)
 
     def _build_ui(self):
         """按主窗口当前主题搭一遍控件，并重放聊天记录。"""
@@ -2545,8 +2547,11 @@ class AIChatDialog(tk.Toplevel):
         self._chat_scroll.pack(fill="both", expand=True, padx=SP["none"])
         self._chat = self._chat_scroll.body
         self._y = 0
-        for who, text in self._log:
-            self._render(text, who)
+        for entry in self._log:
+            if entry[0] == "card":
+                self._render_card(entry[1])       # 归类卡片：按状态原样重放
+            else:
+                self._render(entry[1], entry[0])
 
         # ---- 底部输入区：输入框 + 发送按钮 ----
         bar = tk.Frame(self, bg=c["dialog_bg"])
@@ -2635,22 +2640,158 @@ class AIChatDialog(tk.Toplevel):
         self._busy = False
         self._set_send_enabled(True)
         self._replace_last(answer)
+        self._flush_cards()      # 回答之后再摆提案卡片，顺序读起来才顺
 
     def _replace_last(self, text):
         """把最后一条（思考中）气泡替换成最终回答。"""
-        # 销毁最后一条气泡 Label（holder 是最后 pack 的 Frame 子项）
+        # 销毁最后一条气泡 Label（holder 是最后 pack 的 Frame 子项）。
+        # 归类卡片也是 Frame，必须跳过它——否则回答回来会把提案卡片拆掉。
         children = self._chat.winfo_children()
         for w in reversed(children):
-            if isinstance(w, tk.Frame):
+            if isinstance(w, tk.Frame) and not getattr(w, "_ai_card", False):
                 for sub in w.winfo_children():
                     sub.destroy()
                 w.destroy()
                 break
         # 记录里那条也要跟着改：换主题重建时不能再把「翻桌面…」摆出来
-        who = self._log[-1][0] if self._log else "momo"
-        if self._log:
-            self._log[-1] = (who, text)
+        who = "momo"
+        for i in range(len(self._log) - 1, -1, -1):
+            if self._log[i][0] != "card":
+                who = self._log[i][0]
+                self._log[i] = (who, text)
+                break
         self._render(text, who)
+
+    # ---- 归类提案卡片 ----
+    # 卡片里最多列几个名字：再多会把对话窗撑得很长，用户只需要看个大概。
+    CARD_NAMES = 6
+
+    def _flush_cards(self):
+        """把 App 上积压的归类提案画成卡片。
+
+        模型调 `propose_assign` 时只挂了数据到 `app._ai_pending`（那一步在
+        主线程，但不能直接画——回答还没回来，卡片会跑到回答前面）。所以统一
+        在 `_on_reply` 里消费，顺序就是「回答气泡 → 提案卡片」，读起来顺。
+        """
+        pending = getattr(self.app, "_ai_pending", None)
+        if not pending:
+            return
+        while pending:
+            self._card(pending.pop(0))
+
+    def _card(self, payload):
+        """记进 `_log` 并画出来。换主题重建时按记录重放，卡片状态不会丢。"""
+        self._log.append(("card", payload))
+        return self._render_card(payload)
+
+    def _render_card(self, payload):
+        c = self.C
+        frame = tk.Frame(self._chat, bg=c["panel_bg"],
+                         highlightthickness=1,
+                         highlightbackground=c["border"],
+                         highlightcolor=c["border"])
+        frame._ai_card = True      # 给 _replace_last 认：这是卡片不是气泡
+        frame.pack(fill="x", pady=SP["xs"], padx=(SP["none"], px(40)))
+        self._fill_card(frame, payload)
+        self._scroll_bottom()
+        return frame
+
+    def _fill_card(self, frame, payload):
+        """按 `payload["state"]` 画卡片内容。状态一变成原地重画，不新增气泡。"""
+        c = self.C
+        for w in frame.winfo_children():
+            w.destroy()
+
+        state = payload.get("state") or "pending"
+        cat = payload.get("category") or ""
+        head = {
+            "pending": "📋 归类提案 · %s",
+            "applied": "✅ 已应用 · %s",
+            "undone": "↩ 已撤销 · %s",
+            "cancelled": "✕ 已取消 · %s",
+        }.get(state, "归类 · %s") % cat
+
+        tk.Label(frame, text=head, bg=c["panel_bg"], fg=c["text"],
+                 font=font(FS["sm"], "bold"), anchor="w").pack(
+            fill="x", padx=px(14), pady=(px(12), px(4)))
+        tk.Label(frame, text=self._card_desc(payload), justify="left",
+                 bg=c["panel_bg"], fg=c["text_muted"],
+                 font=font(FS["xs"]), anchor="w",
+                 wraplength=self.CHAT_MAX_W - px(60)).pack(
+            fill="x", padx=px(14), pady=(0, px(10)))
+
+        if state not in ("pending", "applied"):
+            return                 # 取消 / 已撤销：只留标题和说明，没有按钮
+
+        row = tk.Frame(frame, bg=c["panel_bg"])
+        row.pack(fill="x", padx=px(12), pady=(0, px(12)))
+        if state == "pending":
+            acts = (("应用", self._on_card_apply, True),
+                    ("取消", self._on_card_cancel, "danger"))
+        else:
+            acts = (("撤销", self._on_card_undo, None),)
+        for text, handler, style in acts:
+            ModernButton(row, text=text,
+                         command=lambda h=handler: h(frame, payload),
+                         c=c, primary=style is True, danger=style == "danger",
+                         height=BTN_H_SM, padx=SP["md"],
+                         font=font(FS["sm"]), icon_size=16,
+                         bg=c["panel_bg"]).pack(side="left", padx=SP["xs"])
+
+    def _card_desc(self, payload):
+        changes = payload.get("changes") or []
+        names = [c.get("name") or "" for c in changes]
+        state = payload.get("state") or "pending"
+        lines = []
+        if names:
+            shown = "、".join(names[:self.CARD_NAMES])
+            if len(names) > self.CARD_NAMES:
+                shown += " 等共 %d 个" % len(names)
+            lines.append(("已归档：" if state in ("applied", "undone")
+                          else "要归档：") + shown)
+        else:
+            lines.append("没有需要改动的项目")
+        skipped = payload.get("skipped") or []
+        if skipped:
+            lines.append("跳过 %d 个（%s）"
+                         % (len(skipped), skipped[0].get("reason") or "无需改动"))
+        unknown = payload.get("unknown") or []
+        if unknown:
+            lines.append("没找到：" + "、".join(unknown[:4]))
+        if state == "undone":
+            lines.append("它们已经回到原来的分类")
+        return "\n".join(lines)
+
+    def _on_card_apply(self, frame, payload):
+        if (payload.get("state") or "pending") != "pending":
+            return
+        n = self.app._ai_apply_assign(payload)
+        self._fill_card(frame, payload)
+        self._scroll_bottom()
+        self._bubble("✅ 已把 %d 个项目归到「%s」。要反悔就跟我说「撤销」。"
+                     % (n, payload.get("category") or ""), "momo")
+
+    def _on_card_cancel(self, frame, payload):
+        if (payload.get("state") or "pending") != "pending":
+            return
+        payload["state"] = "cancelled"
+        self._fill_card(frame, payload)
+        self._bubble("好，这次不动它们。", "momo")
+
+    def _on_card_undo(self, frame, payload):
+        if (payload.get("state") or "") != "applied":
+            return
+        n = self.app._ai_undo_assign(payload)
+        self._fill_card(frame, payload)
+        self._scroll_bottom()
+        self._bubble("↩ 已撤销 %d 个项目的归类，回到原来的样子了。" % n, "momo")
+
+    def _scroll_bottom(self):
+        try:
+            self._chat.update_idletasks()
+            self._chat_scroll.canvas.yview_moveto(1.0)
+        except tk.TclError:
+            pass
 
     def _set_send_enabled(self, on):
         try:

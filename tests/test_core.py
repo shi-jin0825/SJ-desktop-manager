@@ -223,6 +223,36 @@ class ConfigTest(unittest.TestCase):
         for p in paths:
             self.assertEqual(cm.get_category(p), "")
 
+    def test_restore_batch_returns_original_categories(self):
+        """撤销归类：回到各自原来的分类，原来没分类的必须是「没分类」而不是空串分类。"""
+        cm = ConfigManager(self.path)
+        cm.add_category("办公")
+        a, b, c = r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"
+        cm.assign(a, "工具")              # a 原本在工具
+        self.assertEqual(cm.get_category(b), "")   # b 原本未分类
+        cm.assign_batch([a, b, c], "办公")          # 三个一起归到办公
+
+        n = cm.restore_batch([(a, "工具"), (b, ""), (c, "")])
+        self.assertEqual(n, 3)
+        self.assertEqual(cm.get_category(a), "工具")
+        self.assertEqual(cm.get_category(b), "")
+        self.assertEqual(cm.get_category(c), "")
+        self.assertNotIn(item_key(b), cm.data["assignments"],
+                         "原本未分类的要摘掉，不能留一条空值")
+
+    def test_restore_batch_persists_once(self):
+        """撤销必须落盘：重开一个 ConfigManager 也要看到还原结果。"""
+        cm = ConfigManager(self.path)
+        cm.assign_batch([r"C:\a.txt"], "工具")
+        cm.restore_batch([(r"C:\a.txt", "")])
+        again = ConfigManager(self.path)
+        self.assertEqual(again.get_category(r"C:\a.txt"), "")
+
+    def test_restore_batch_empty_is_noop(self):
+        cm = ConfigManager(self.path)
+        self.assertEqual(cm.restore_batch([]), 0)
+        self.assertEqual(cm.restore_batch(None), 0)
+
     def test_rename_category_keeps_assignments(self):
         cm = ConfigManager(self.path)
         cm.assign(r"C:\a.txt", "工具")
