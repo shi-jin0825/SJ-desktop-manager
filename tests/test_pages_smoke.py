@@ -321,6 +321,75 @@ class PageSmokeTest(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_selection_bar_keeps_only_undo(self):
+        """多选工具条只保留「撤销上一步」，多选本身不再占一整行。
+
+        这条区以前常驻四颗按钮（移入分类 / 移出分类 / 撤销 / 取消选择），
+        前两颗磁贴右键菜单已有同样能力，多选状态由磁贴描边表达。删掉之后
+        必须留住的只有撤销——它是唯一没有别处替代的操作。
+        """
+        import gui.pages as pages_mod
+        from core.scanner import DesktopItem
+        from gui.pages import DesktopPage
+        items = [DesktopItem(name=f"项{i}", path=f"C:/fake/项{i}.lnk",
+                             kind="shortcut") for i in range(3)]
+        app = self._app()
+        original = pages_mod.scan_desktop
+        pages_mod.scan_desktop = lambda *a, **k: list(items)
+        page = None
+        try:
+            page = DesktopPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            self.assertFalse(page.selbar.winfo_manager(),
+                             "没整理过就占了位置")
+            self.assertFalse(hasattr(page, "sel_menu"),
+                             "多选下拉菜单应随按钮一起删掉")
+            self.assertTrue(page._esc_bind, "Esc 出口没绑上")
+
+            page.selected.update(i.path for i in items)
+            page._refresh_selection()
+            app.update()
+            self.assertFalse(page.selbar.winfo_manager(),
+                             "多选又占了一整行")
+
+            page._snapshot([i.path for i in items])
+            page._update_selbar()
+            app.update()
+            self.assertTrue(page.selbar.winfo_manager(),
+                            "有可撤销步骤却看不见撤销按钮")
+            texts = [w.text for w in page.selbar.winfo_children()
+                     if hasattr(w, "text")]
+            self.assertEqual(texts, ["撤销上一步"])
+            self.assertIn("3 项", page.sel_label.cget("text"))
+        finally:
+            pages_mod.scan_desktop = original
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
+    def test_escape_clears_selection(self):
+        """Esc 是删掉「取消选择」按钮之后唯一的多选出口。"""
+        from gui.pages import DesktopPage
+        app = self._app()
+        page = None
+        try:
+            page = DesktopPage(app.content, app)
+            app.update_idletasks()
+            app.update()
+            self.assertIsNone(page._on_escape(), "没选中时不该吃掉 Esc")
+            page.selected.update({"C:/fake/a.lnk", "C:/fake/b.lnk"})
+            self.assertEqual(page._on_escape(), "break")
+            self.assertFalse(page.selected, "Esc 没清空多选")
+        finally:
+            for obj in (page, app):
+                try:
+                    obj.destroy()
+                except Exception:
+                    pass
+
     def test_stats_empty_skips_distribution(self):
         """空桌面：概览卡说过「没有可统计的项目」就够了，不再摆两张 0% 的表。"""
         import gui.pages as pages_mod

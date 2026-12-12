@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.26"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.27"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -490,6 +490,15 @@ class DesktopPage(BasePage):
         """
         if event is not None and event.widget is not self:
             return
+        # 换主题会重建整个外壳，旧页面的 Esc 绑定必须撤销，否则每次切主题
+        # 就多一条指向已销毁控件的回调
+        bind_id = getattr(self, "_esc_bind", None)
+        if bind_id:
+            try:
+                self.winfo_toplevel().unbind("<Escape>", bind_id)
+            except tk.TclError:
+                pass
+            self._esc_bind = None
         for attr in ("_icon_job", "_relayout_job"):
             job = getattr(self, attr, None)
             if job is not None:
@@ -519,6 +528,11 @@ class DesktopPage(BasePage):
         self.sel_host = tk.Frame(self, bg=c["app_bg"])
         self.sel_host.pack(fill="x", padx=SP["lg"], after=self.winfo_children()[0])
         self._build_selbar()
+        # Esc 清空多选。绑在顶层窗口上，不能绑在本页：磁贴是不可聚焦的
+        # Canvas，按键沿 widget → class → toplevel → all 冒泡，中间的祖先
+        # Frame 收不到。弹窗是另一个 Toplevel，所以不会跟着触发。
+        self._esc_bind = self.winfo_toplevel().bind(
+            "<Escape>", self._on_escape, add="+")
         # 内容区：可滚动（和设置 / 统计等长页面共用一套滚动容器）
         sc = ScrolledFrame(self, c, top_gap=GRID_TOP_GAP,
                            padx=SP["lg"], pady=(SP["none"], SP["md"]))
@@ -564,63 +578,53 @@ class DesktopPage(BasePage):
 
     # ---- 多选 / 批量整理 ----
     def _build_selbar(self):
-        """选中若干磁贴后出现的批量操作条。"""
+        """整理后的撤销条：只在还有可撤销步骤时出现，一行放完。
+
+        这里原来常驻四颗按钮（移入分类 / 移出分类 / 撤销上一步 / 取消选择），
+        一到多选就多占一整行，而前两颗磁贴右键菜单已经有一样的能力：
+        单项右键有「移入『X』」「移出当前分类」，多选右键有「把选中的 N 项
+        移入『X』」。多选本身用磁贴描边表达，退出改按 Esc。所以这条只留
+        撤销——它是唯一没有别处替代的操作。
+        """
         c = self.C
         bar = tk.Frame(self.sel_host, bg=c["app_bg"])
         self.selbar = bar
-        self.sel_label = tk.Label(bar, text="", bg=c["app_bg"], fg=c["accent"],
-                                  font=font(FS["sm"], "bold"))
-        self.sel_label.pack(anchor="w", pady=(SP["none"], SP["xs"]))
-
-        self.sel_menu = tk.Menu(self, tearoff=0)
-        style_menu(self.sel_menu, c)
-        # 窄窗口下按钮会自动折行，不会挤成一团或跑出可视区
-        self._button_row(bar, [
-            ("folder", "移入分类 ▾", self._popup_move, True),
-            ("close", "移出分类", self._unassign_selected, False),
-            ("refresh", "撤销上一步", self._undo, False),
-            ("close", "取消选择", self._clear_selection, False),
-        ])
-
-    def _popup_move(self):
-        if not self.selected:
-            messagebox.showinfo("移入分类",
-                                "还没选中项目～\n"
-                                "Ctrl + 点击磁贴可多选，Shift + 点击可连选一片。",
-                                parent=self.app)
-            return
-        menu = self.sel_menu
-        menu.delete(0, "end")
-        for cat in self.cfg.categories:
-            menu.add_command(label=f"移入「{cat}」（{len(self.selected)} 项）",
-                             command=lambda cc=cat: self._assign_selected(cc))
-        if not self.cfg.categories:
-            menu.add_command(label="（还没有分类）", state="disabled")
-        menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        self.undo_btn = ModernButton(bar, text="撤销上一步", command=self._undo,
+                                     c=c, icon="refresh", bg=c["app_bg"])
+        self.undo_btn.pack(side="left")
+        # 文案跟着按钮同一行排在右边：单独一行标题会让这条区变成两行高，
+        # 而它承载的信息只有「上次动了什么、还能退几步」
+        self.sel_label = tk.Label(bar, text="", bg=c["app_bg"], fg=c["text_3"],
+                                  font=font(FS["sm"]))
+        self.sel_label.pack(side="left", padx=(SP["md"], SP["none"]))
 
     def _update_selbar(self):
-        """选中项 > 0 时显形；没有选中但还有可撤销的步骤时也留着，
-        否则「批量移入 → 选择被清空」之后就再也找不到撤销按钮了。
+        """只有「还有可撤销的步骤」时才显形。
+
+        多选状态不再占用这条：选中与否由磁贴描边表达，退出按 Esc。
         """
-        n = len(self.selected)
         undo = len(self._undo_stack)
         shown = getattr(self, "_selbar_shown", False)
-        if n:
-            text = f"已选 {n} 项"
-            if undo:
-                text += f" · 可撤销 {undo} 步"
-        elif undo:
-            text = f"上次整理了 {self._undo_stack.last_size} 项 · 可撤销 {undo} 步"
-        else:
-            text = ""
-        self.sel_label.config(text=text)
-        want = bool(n or undo)
-        if want and not shown:
+        if undo:
+            self.sel_label.config(
+                text=f"上次整理了 {self._undo_stack.last_size} 项 · 可撤销 {undo} 步")
+        if undo and not shown:
             self.selbar.pack(fill="x", pady=(SP["none"], SP["sm"]))
             self._selbar_shown = True
-        elif not want and shown:
+        elif not undo and shown:
             self.selbar.pack_forget()
             self._selbar_shown = False
+
+    def _on_escape(self, event=None):
+        """Esc 清空多选。
+
+        原来退出多选只有工具条上的「取消选择」，那条收掉之后需要一个出口。
+        只在真有选中时接手并吃掉事件，不在多选时让 Esc 穿过去给别的绑定。
+        """
+        if not self.selected:
+            return None
+        self._clear_selection()
+        return "break"
 
     def _toggle_select(self, path, on=None):
         """Ctrl + 点击：把一项加入 / 移出选择。"""
@@ -688,15 +692,6 @@ class DesktopPage(BasePage):
             return
         self._snapshot(paths)
         self.cfg.assign_batch(paths, category)
-        self._clear_selection()
-        self.refresh(rescan=False)
-
-    def _unassign_selected(self):
-        paths = list(self.selected)
-        if not paths:
-            return
-        self._snapshot(paths)
-        self.cfg.unassign_batch(paths)
         self._clear_selection()
         self.refresh(rescan=False)
 
