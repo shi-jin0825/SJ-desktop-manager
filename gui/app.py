@@ -1293,6 +1293,98 @@ class App(tk.Tk):
         except Exception:
             return ""      # 上下文拼不出来就退化成纯问答，别挡住回答
 
+    def run_on_main(self, fn, timeout=10.0):
+        """从子线程同步执行一件必须跑在主线程的活，并把返回值带回去。
+
+        Tk 控件只能在主线程碰，而 AI 的工具是在工作线程里被调用的。
+        做法：`after(0, job)` 把活排进主线程队列 + Event 等结果。
+        主线程此时在 mainloop 里，等这一小会儿不会死锁（活儿本身是毫秒级的
+        界面操作，不含网络和扫描）。
+        """
+        if threading.current_thread() is threading.main_thread():
+            return fn()
+
+        box = {}
+        done = threading.Event()
+
+        def job():
+            try:
+                box["value"] = fn()
+            except Exception as exc:      # 原样带回子线程再抛，别在主线程里吞
+                box["error"] = exc
+            finally:
+                done.set()
+
+        try:
+            self.after(0, job)
+        except tk.TclError:
+            raise RuntimeError("窗口已关闭，动作没有执行")
+        if not done.wait(timeout):
+            raise RuntimeError("界面没有响应，动作超时未执行")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def _ai_dispatch(self, name, args):
+        """AI 动作的统一出口（在工作线程被调用）：切到主线程执行。"""
+        return self.run_on_main(lambda: self._ai_do(name, args))
+
+    def _ai_do(self, name, args):
+        """执行 AI 要求的界面动作（必须在主线程）。返回值直接喂回模型。
+
+        只做「可逆、不弹窗、不动用户数据」的动作；每个分支都要回一句
+        message，模型照着说才不会自己编结果。
+        """
+        if name == "set_theme":
+            theme = args["theme"]
+            label = "深色" if theme == "dark" else "浅色"
+            if theme == self.theme_name:
+                return {"ok": True, "changed": False, "theme": theme,
+                        "message": "现在已经是%s模式了" % label}
+            # 不走圆形扩散：这是对话里的瞬时操作，430ms 动画只会让人干等
+            self._apply_theme(theme)
+            self.after(0, self._retint_ai_dialog)
+            return {"ok": True, "changed": True, "theme": theme,
+                    "message": "已切换到%s模式" % label}
+
+        if name == "start_pomodoro":
+            minutes = args.get("minutes")
+            if self.pomodoro:
+                return {"ok": False,
+                        "error": "已经有一个番茄钟在跑了，先结束它再开新的"}
+            self.start_pomodoro(minutes)
+            done = self.pomo_minutes if minutes is None else int(minutes)
+            return {"ok": True, "minutes": done,
+                    "message": "已开始 %d 分钟专注" % done}
+
+        if name == "stop_pomodoro":
+            if not self.pomodoro:
+                return {"ok": True, "changed": False, "message": "现在没有在跑番茄钟"}
+            self.stop_pomodoro()
+            return {"ok": True, "changed": True, "message": "番茄钟已结束"}
+
+        if name == "open_page":
+            key = args["page"]
+            self._show_page(key)
+            return {"ok": True, "page": key,
+                    "message": "已打开「%s」" % PAGE_LABELS.get(key, key)}
+
+        return {"ok": False, "error": "不支持的动作：%s" % name}
+
+    def _retint_ai_dialog(self):
+        """主界面换主题后，让对话窗按新配色重建（聊天记录保留）。"""
+        win = getattr(self, "_ai_dialog", None)
+        if win is None:
+            return
+        try:
+            if not win.winfo_exists():
+                return
+            win.retint()
+        except tk.TclError:
+            pass
+        except Exception:
+            pass        # 重绘失败不能影响已经完成的主题切换
+
     def ask_momo(self, question, on_done=None, on_start=None,
                  context=None, system_prompt=None, tools=True):
         """主窗口级 AI 入口：子线程发请求，回调刷新 UI，不卡界面。
@@ -1303,20 +1395,29 @@ class App(tk.Tk):
                  才是纯问答。业务侧要喂自定义数据（比如某个弹窗的选中集）
                  就直接传，不必再改本函数。
         system_prompt：换人设 / 换任务口径；None 用 ai_client 的默认提示词。
-        tools：是否开放只读查询函数（count_uncategorized / list_by_category）。
+        tools：是否开放工具。开=查询（桌面数据）+ 动作（切主题 / 番茄钟 / 翻页）；
                关掉就是纯问答，模型只能靠 context 里那点信息作答。
 
         线程安全：子线程里拿到结果后用 self.after(0, ...) 切回主线程，
-        绝不从子线程直接碰任何 Tk 控件。
+        绝不从子线程直接碰任何 Tk 控件；动作类工具经 run_on_main 回主线程执行。
         """
         def _worker():
             from core.ai_client import DEFAULT_SYSTEM_PROMPT, ask_ai
-            items = self._ai_items()      # 一次扫描，快照与工具共用
+            items = self._ai_items()      # 一次扫描，快照与查询工具共用
             ctx = self.ai_context_snapshot(items) if context is None else context
             tool_schema = tool_runner = None
             if tools:
-                from core.ai_tools import TOOLS, make_runner
-                tool_schema, tool_runner = TOOLS, make_runner(self.cfg, items)
+                from core import ai_actions, ai_tools
+                query_run = ai_tools.make_runner(self.cfg, items)
+                action_run = ai_actions.make_runner(self._ai_dispatch)
+
+                def tool_runner(name, arguments=""):
+                    # 动作工具改界面、查询工具读数据，按名字分流
+                    if ai_actions.is_action(name):
+                        return action_run(name, arguments)
+                    return query_run(name, arguments)
+
+                tool_schema = ai_actions.tool_schemas(self.pomo_minutes)
             answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT,
                             ctx, tools=tool_schema, tool_runner=tool_runner)
             # 切回主线程刷新 UI

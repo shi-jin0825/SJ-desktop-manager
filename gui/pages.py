@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.21"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.22"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2498,10 +2498,15 @@ class AIChatDialog(tk.Toplevel):
     与主界面同一套配色 / 字体 / 圆角控件，风格完全统一。
     发送走 App.ask_momo（子线程发请求 + 主线程回调），界面不卡死；
     支持回车发送、发送按钮点击发送；断网 / 无 Key 时墨墨友好兜底。
+
+    聊天记录存在 `_log` 里（不只存在于控件上）：主界面切主题时整窗要按新
+    配色重建，靠这份记录重放，用户不会丢上下文。它也是后续做多轮对话的
+    数据源。
     """
 
     W, H = px(520), px(600)
     CHAT_MAX_W = px(400)   # 气泡最大宽度（再宽就换行）
+    GREETING = "🤖 嗨！我是墨墨～能帮你查桌面、切深浅色、开番茄钟，也能直接跳到某个页面。"
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -2510,11 +2515,24 @@ class AIChatDialog(tk.Toplevel):
         # 隐藏时把尺寸 / 位置一次算完，最后 deiconify 直接出现在终点。
         self.withdraw()
         self.app = app
-        c = self.C = get_theme(getattr(app, "theme_name", DEFAULT_THEME))
+        self._log = [("momo", self.GREETING)]   # [(who, text)]
+        self._busy = False
         self.title("🤖 墨墨 AI 助手")
         center_window(self, self.W, self.H, master)
-        self.configure(bg=c["dialog_bg"])
         self.minsize(px(360), px(420))
+        self._build_ui()
+        try:
+            self.transient(master)
+        except tk.TclError:
+            pass
+        self.after(50, self._entry.focus_set)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.deiconify()        # 内容就位才露面（见开头 withdraw）
+
+    def _build_ui(self):
+        """按主窗口当前主题搭一遍控件，并重放聊天记录。"""
+        c = self.C = get_theme(getattr(self.app, "theme_name", DEFAULT_THEME))
+        self.configure(bg=c["dialog_bg"])
 
         dialog_header(self, c, "🤖 墨墨 AI 助手")
 
@@ -2524,7 +2542,8 @@ class AIChatDialog(tk.Toplevel):
         self._chat_scroll.pack(fill="both", expand=True, padx=SP["none"])
         self._chat = self._chat_scroll.body
         self._y = 0
-        self._bubble("🤖 嗨！我是墨墨，问点什么吧～")
+        for who, text in self._log:
+            self._render(text, who)
 
         # ---- 底部输入区：输入框 + 发送按钮 ----
         bar = tk.Frame(self, bg=c["dialog_bg"])
@@ -2538,19 +2557,32 @@ class AIChatDialog(tk.Toplevel):
                                       c=c, primary=True, icon="pet",
                                       bg=c["dialog_bg"])
         self._send_btn.pack(side="right")
+        self._set_send_enabled(not self._busy)
 
-        self._busy = False
+    def retint(self):
+        """主窗口换了主题：整套控件按新配色重建，聊天记录原样重放。
+
+        气泡、输入框的底色都是建控件时写死的颜色，换主题后不重建就会
+        「新主题的窗口套着旧主题的控件」——深色界面里浮一块浅色面板。
+        """
+        if not self.winfo_exists():
+            return
+        for w in self.winfo_children():
+            w.destroy()
+        self._build_ui()
         try:
-            self.transient(master)
+            self._entry.focus_set()
         except tk.TclError:
             pass
-        self.after(50, self._entry.focus_set)
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.deiconify()        # 内容就位才露面（见开头 withdraw）
 
     # ---- 气泡渲染 ----
     def _bubble(self, text, who="momo"):
-        """往聊天区追加一条气泡。who="me" 靠右强调色，否则靠左灰底。"""
+        """追加一条气泡，同时记进 `_log`（重建时靠它重放）。"""
+        self._log.append((who, text))
+        self._render(text, who)
+
+    def _render(self, text, who="momo"):
+        """只画不记：`_build_ui` 重放历史走这里，避免把记录又加一遍。"""
         c = self.C
         is_me = who == "me"
         # 用 Label 的 wraplength 自动换行；气泡底色直接铺在 Label 上，
@@ -2596,7 +2628,6 @@ class AIChatDialog(tk.Toplevel):
 
     def _replace_last(self, text):
         """把最后一条（思考中）气泡替换成最终回答。"""
-        c = self.C
         # 销毁最后一条气泡 Label（holder 是最后 pack 的 Frame 子项）
         children = self._chat.winfo_children()
         for w in reversed(children):
@@ -2605,7 +2636,11 @@ class AIChatDialog(tk.Toplevel):
                     sub.destroy()
                 w.destroy()
                 break
-        self._bubble(text, "momo")
+        # 记录里那条也要跟着改：换主题重建时不能再把「翻桌面…」摆出来
+        who = self._log[-1][0] if self._log else "momo"
+        if self._log:
+            self._log[-1] = (who, text)
+        self._render(text, who)
 
     def _set_send_enabled(self, on):
         try:

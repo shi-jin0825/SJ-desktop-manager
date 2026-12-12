@@ -100,5 +100,51 @@ class TestSnapshot(unittest.TestCase):
         self.assertIn("共 1 个，其中未分类 1 个", ctx)   # 计数失败也照样给总数
 
 
+class StateCfg(FakeCfg):
+    """带设置项的 cfg：主题 / 番茄钟状态要进快照。"""
+
+    def __init__(self, theme="light", pomodoro=None, **kw):
+        super().__init__(**kw)
+        self._settings = {"theme": theme, "pomodoro": pomodoro}
+
+    def get_setting(self, key, default=None):
+        return self._settings.get(key, default)
+
+
+class TestAppState(unittest.TestCase):
+    """动作类提问的前提：模型得先知道现在是什么主题、番茄钟开没开。"""
+
+    def test_theme_line(self):
+        self.assertIn("主题：浅色",
+                      build_context(StateCfg(theme="light"), [], stamp="T"))
+        self.assertIn("主题：深色",
+                      build_context(StateCfg(theme="dark"), [], stamp="T"))
+
+    def test_pomodoro_idle(self):
+        self.assertIn("番茄钟：未在运行",
+                      build_context(StateCfg(pomodoro=None), [], stamp="T"))
+
+    def test_pomodoro_running_shows_remaining(self):
+        import time
+        p = {"phase": "focus", "end": time.time() + 754, "minutes": 25,
+             "paused": False}
+        ctx = build_context(StateCfg(pomodoro=p), [], stamp="T")
+        self.assertIn("专注中", ctx)
+        self.assertRegex(ctx, r"剩余 12:3\d")
+
+    def test_pomodoro_paused_and_rest(self):
+        p = {"phase": "rest", "end": 0, "minutes": 5, "paused": True,
+             "pause_left": 300}
+        ctx = build_context(StateCfg(pomodoro=p), [], stamp="T")
+        self.assertIn("休息中（已暂停）", ctx)
+        self.assertIn("剩余 05:00", ctx)
+
+    def test_cfg_without_settings_still_works(self):
+        """老 FakeCfg（没有 get_setting）不能因为缺这个接口就整段失败。"""
+        ctx = build_context(FakeCfg(), [FakeItem("a")], stamp="T")
+        self.assertNotIn("主题：", ctx)
+        self.assertIn("共 1 个", ctx)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

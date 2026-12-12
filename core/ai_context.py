@@ -32,6 +32,43 @@ def item_category(cfg, item) -> str:
         return ""
 
 
+def _app_state(cfg) -> list:
+    """主题与番茄钟的当前状态。
+
+    这两行是「动作类」提问的前提：模型得先知道现在是不是深色、番茄钟有没有
+    在跑，才不会重复切换、也不会在已在专注时又开一个。取不到就整段跳过，
+    不能因为缺一项设置把上下文弄没。
+    """
+    lines = []
+    get = getattr(cfg, "get_setting", None)
+    if get is None:
+        return lines
+    try:
+        theme = get("theme", "light")
+        lines.append("主题：%s" % ("深色" if theme == "dark" else "浅色"))
+    except Exception:
+        pass
+    try:
+        p = get("pomodoro")
+    except Exception:
+        p = None
+    if not p:
+        try:
+            default = int(get("pomodoro_minutes", 45))
+        except Exception:
+            default = 45
+        lines.append("番茄钟：未在运行（用户设置的默认时长 %d 分钟）" % default)
+    else:
+        left = max(0, int(p.get("pause_left", 0) if p.get("paused")
+                         else p.get("end", 0) - time.time()))
+        m, s = divmod(left, 60)
+        phase = "休息" if p.get("phase") == "rest" else "专注"
+        state = "%s中（已暂停）" % phase if p.get("paused") else "%s中" % phase
+        lines.append("番茄钟：%s，剩余 %02d:%02d（本轮设定 %d 分钟）"
+                     % (state, m, s, int(p.get("minutes", 0))))
+    return lines
+
+
 def build_context(cfg, items, page_label: str = "",
                   uncat_limit: int = UNCAT_LIMIT, stamp: str = "") -> str:
     """生成给模型的上下文快照（纯文本，可直接塞进 system 消息）。
@@ -56,6 +93,7 @@ def build_context(cfg, items, page_label: str = "",
     lines = ["【当前状态快照｜%s】" % (stamp or time.strftime("%Y-%m-%d %H:%M"))]
     if page_label:
         lines.append("用户所在页面：%s" % page_label)
+    lines.extend(_app_state(cfg))
     lines.append("桌面项目：共 %d 个，其中未分类 %d 个" % (len(items), len(uncat)))
 
     if cats:
