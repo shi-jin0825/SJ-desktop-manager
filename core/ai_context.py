@@ -13,8 +13,34 @@
 """
 import time
 
+from core import countdown as cd
+
 # 未分类项目最多列这么多个名字（再多就只报总数）
 UNCAT_LIMIT = 15
+# 倒计时 / 计划最多列这么多个标题：模型要能说出「删哪一条」，但不该被清单淹掉
+TITLE_LIMIT = 8
+
+
+def _short_date(text) -> str:
+    """2027-12-20 -> 12-20；解析不出来就原样给（用户自己填的也可能就是错的）。"""
+    d = cd.parse_date(text)
+    return d.strftime("%m-%d") if d else (str(text or "") or "无日期")
+
+
+def _as_list(value) -> list:
+    """取 cfg 上的集合，兼容 property 与普通方法。
+
+    ConfigManager 的 `countdowns` / `plans` 是 **@property**，写成
+    `cfg.countdowns()` 会 TypeError，而外层 `except` 一吞，快照里这两行就
+    永远不出现——界面上明明有三个倒计时，模型却说没有。测试替身恰好把它写成
+    方法，于是谁都没发现。这里两种都认。
+    """
+    if callable(value):
+        try:
+            value = value()
+        except Exception:
+            return []
+    return list(value or [])
 
 
 def item_category(cfg, item) -> str:
@@ -121,19 +147,25 @@ def build_context(cfg, items, page_label: str = "",
     if unresolved:
         lines.append("待重新关联的归类：%d 项（原文件当前不在桌面上）" % unresolved)
 
-    try:
-        cds = cfg.countdowns() or []
-    except Exception:
-        cds = []
+    cds = _as_list(getattr(cfg, "countdowns", None))
     if cds:
-        lines.append("专属倒计时：%d 个" % len(cds))
+        # 带标题：不然用户说「把考研那个删了」，模型手里只有「3 个」没法对上号
+        brief = ["%s %s" % (str(x.get("title") or ""), _short_date(x.get("date")))
+                 for x in cds[:TITLE_LIMIT]]
+        rest = len(cds) - TITLE_LIMIT
+        lines.append("专属倒计时：%d 个（%s%s）"
+                     % (len(cds), "、".join(brief),
+                        "，另有 %d 个未列出" % rest if rest > 0 else ""))
 
-    try:
-        plans = cfg.plans() or []
-    except Exception:
-        plans = []
+    plans = _as_list(getattr(cfg, "plans", None))
     if plans:
-        left = sum(1 for p in plans if not p.get("done"))
-        lines.append("日程计划：共 %d 项，未完成 %d 项" % (len(plans), left))
+        left = [p for p in plans if not p.get("done")]
+        line = "日程计划：共 %d 项，未完成 %d 项" % (len(plans), len(left))
+        if left:
+            brief = [str(p.get("title") or "") for p in left[:TITLE_LIMIT]]
+            rest = len(left) - TITLE_LIMIT
+            line += "（%s%s）" % ("、".join(brief),
+                                 "，另有 %d 个未列出" % rest if rest > 0 else "")
+        lines.append(line)
 
     return "\n".join(lines)

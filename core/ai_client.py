@@ -42,8 +42,43 @@ MAX_TOOL_ROUNDS = 3
 
 # 带了 tools 才追加的一句行为约束：不写这句，模型常常宁可空口回答也不调函数。
 TOOLS_HINT = (
-    "\n\n你可以调用提供的函数来查真实数据，需要具体数字或清单时先调用，"
-    "不要凭印象作答；函数返回什么就按什么回答。"
+    "\n\n你可以调用提供的函数。必须遵守："
+    "\n- 需要具体数字或清单时先调用对应函数，不要凭印象作答；函数返回什么就按什么回答。"
+    "\n- 用户要求做一件事（新建、修改、删除、改名、切换、开始、停止、归类、召唤桌宠）时，"
+    "必须真的调用对应函数。**没有调用函数就绝不能说「已经帮你做好了」**，"
+    "那等于骗用户——宁可说「我还没能做，需要你确认」。"
+    "\n- 按函数返回值说话：ok=false 就把 error 转述给用户；"
+    "status=awaiting_confirmation 表示等用户在卡片上点确认，此时不能说已经生效。"
+)
+
+# 漏调兜底：模型有时只在嘴上答应（「已经帮你记下了」）却一次函数都没调。
+# 这类「幻觉执行」比不支持更危险——用户会以为事情已经办好。命中下面这些
+# 动作意图却没有工具调用时，追加一句提示重问一轮。
+_ACTION_WORDS = (
+    "加", "新建", "建个", "创建", "删", "去掉", "移除", "改", "重命名",
+    "设成", "设为", "设置", "默认", "开始", "停", "结束", "切换", "换成",
+    "标记", "勾掉", "完成", "归类", "归到", "整理", "召唤", "收起",
+    "打开", "跳到", "关闭", "记一下", "记下", "记录", "叫出", "开个", "开一个",
+)
+# 「还有几个 / 是什么 / 怎么弄」是问句，不该逼它调工具（查询类想调自然会调）
+_QUESTION_WORDS = ("吗", "什么", "哪些", "几个", "多少", "怎么", "如何",
+                   "为什么", "？", "?")
+
+
+def looks_like_action(text: str) -> bool:
+    """这句话是不是在要求「做一件事」，而不是在问情况。"""
+    s = str(text or "")
+    if not s.strip():
+        return False
+    if any(q in s for q in _QUESTION_WORDS):
+        return False
+    return any(w in s for w in _ACTION_WORDS)
+
+
+ACTION_RETRY_HINT = (
+    "注意：上一条回答没有调用任何函数，但用户是在要求你做一件事。"
+    "如果这件事需要改数据或改界面，现在就调用对应函数；"
+    "如果确实不需要（只是闲聊或你已经有足够信息），就明确说明你没有做任何改动。"
 )
 
 
@@ -186,6 +221,8 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     body = _build_body(question, system_prompt, context,
                        tools if use_tools else None, history)
     stripped_plain = False     # 已因「接口不支持 tools」降级过一次
+    used = 0                   # 本轮真正执行过的函数调用次数
+    retried = False            # 「漏调」兜底是否已用过
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         last = round_no >= MAX_TOOL_ROUNDS
@@ -216,6 +253,7 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         msg = _extract_message(payload)
         calls = msg.get("tool_calls") or []
         if calls and tool_runner is not None:
+            used += len(calls)
             # 原样回填 assistant 的 tool_calls（含 id），再接每条 tool 结果
             body["messages"].append({
                 "role": "assistant",
@@ -233,6 +271,21 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
             continue
 
         answer = (msg.get("content") or "").strip()
+        # 一次函数都没调，但用户在要求「做一件事」：它多半只是嘴上答应了。
+        # 追加一句提示重问一轮（只做一次），别让用户以为事情已经办好。
+        #
+        # 提示要并进**第一条 system**，不能新插一条 system 在末尾：实测这样
+        # 重问，模型仍然照旧只答应不调函数；写进开头那条系统提示才生效。
+        if (used == 0 and not retried and body.get("tools")
+                and looks_like_action(question)):
+            retried = True
+            first = body["messages"][0]
+            if first.get("role") == "system":
+                first["content"] += "\n\n" + ACTION_RETRY_HINT
+            else:
+                body["messages"].insert(0, {"role": "system",
+                                           "content": ACTION_RETRY_HINT})
+            continue
         return answer if answer else "墨墨想了半天，没想出来～"
 
     return "墨墨查了半天也没整理出头绪，换个问法试试？～"

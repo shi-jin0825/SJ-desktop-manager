@@ -154,5 +154,71 @@ class TestAppState(unittest.TestCase):
         self.assertIn("共 1 个", ctx)
 
 
+class TitleCfg(FakeCfg):
+    """带标题的倒计时 / 计划：模型要能对上「把考研那个删了」。"""
+
+    def __init__(self, cds=None, plans=None):
+        super().__init__()
+        self._cds = cds or []
+        self._plans = plans or []
+
+    def countdowns(self):
+        return self._cds
+
+    def plans(self):
+        return self._plans
+
+
+class TestTitlesInSnapshot(unittest.TestCase):
+    def test_countdown_titles_with_short_date(self):
+        cfg = TitleCfg(cds=[{"id": "1", "title": "考研", "date": "2027-12-20"},
+                            {"id": "2", "title": "生日", "date": "2027-03-05",
+                             "repeat": True}])
+        ctx = build_context(cfg, [], stamp="T")
+        self.assertIn("专属倒计时：2 个", ctx)
+        self.assertIn("考研 12-20", ctx)
+        self.assertIn("生日 03-05", ctx)
+
+    def test_plan_titles_only_undone(self):
+        cfg = TitleCfg(plans=[{"id": "1", "title": "交周报", "done": False},
+                              {"id": "2", "title": "买菜", "done": True}])
+        ctx = build_context(cfg, [], stamp="T")
+        self.assertIn("日程计划：共 2 项，未完成 1 项", ctx)
+        self.assertIn("交周报", ctx)
+        self.assertNotIn("买菜", ctx)
+
+    def test_titles_truncated(self):
+        cfg = TitleCfg(cds=[{"id": str(i), "title": "cd%02d" % i,
+                             "date": "2027-01-01"} for i in range(12)])
+        ctx = build_context(cfg, [], stamp="T")
+        self.assertIn("另有 4 个未列出", ctx)
+        self.assertNotIn("cd10", ctx)
+
+
+class TestRealConfig(unittest.TestCase):
+    """用**真的** ConfigManager 跑一遍，防止替身与真实对象行为不一致。
+
+    上一版快照把 `countdowns` / `plans` 当方法调用（它们在 ConfigManager 上
+    其实是 @property），`cfg.countdowns()` 抛 TypeError 又被外层 except 吞掉，
+    于是真实运行时这两行从来没出现过——而 FakeCfg 恰好写成了方法，测试全绿。
+    """
+
+    def setUp(self):
+        import os
+        import tempfile
+        from core.config import ConfigManager
+        self.path = os.path.join(tempfile.mkdtemp(), "cfg.json")
+        self.cfg = ConfigManager(self.path)
+
+    def test_real_cfg_shows_countdowns_and_plans(self):
+        self.cfg.add_countdown("考研", "2027-12-20")
+        self.cfg.add_plan("交周报", "2026-11-07")
+        ctx = build_context(self.cfg, [], stamp="T")
+        self.assertIn("专属倒计时：1 个", ctx)
+        self.assertIn("考研", ctx)
+        self.assertIn("日程计划：共 1 项，未完成 1 项", ctx)
+        self.assertIn("交周报", ctx)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

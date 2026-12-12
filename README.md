@@ -75,7 +75,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 | **全局交互** | 侧边栏实时搜索（输入即过滤、回车打开首项）；可自定义全局热键（默认 `Ctrl+Alt+M`）在窗口隐藏时一键呼出；浅色 / 深色主题全界面统一换色并持久化，切换时新配色从顶栏按钮位置圆形扩散铺满整页 |
 | **桌面宠物「墨墨」** | 独立悬浮窗口，具备抓取甩出、重力下落、撞墙反弹、落地 Q 弹压缩的物理表现；单击摸头开心、连点害羞；CPU 高时冒汗、内存不足时疲惫、网速快时奔跑，并以头顶气泡提示 |
 | **时间管理** | 日程计划（可选日期 / 不限日期，按逾期 → 今天 → 未来 → 无日期排序，支持拖拽）、倒数日（每年循环 + 完成度进度条）、番茄钟（重启恢复、离线补签、秒级暂停、多轮休息阶段、声音 + 任务栏闪烁 + 隐藏自动唤起） |
-| **AI 助手** | 顶栏星芒按钮唤起对话窗，接入智谱 `glm-4-flash`；每次提问自动注入「桌面状态快照」（分类与数量、未分类清单、所在页面），能直接回答「还有几个没整理」；支持 function calling：查询（`count_uncategorized` / `list_by_category`）与动作（`set_theme` / `start_pomodoro` / `stop_pomodoro` / `open_page` / `show_pet` / `hide_pet`）——说一句「切深色」「设个番茄钟」「打开统计」「把桌宠叫出来」就真的执行；支持多轮对话（自动带最近 8 轮历史，追问「就是桌面上那些」不会失忆）；支持归类提案——「把没整理的都归到办公」会生成一张**待确认卡片**，用户点「应用」才写盘、点「撤销」可回退，模型无法直接改你的数据；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
+| **AI 助手** | 顶栏星芒按钮唤起对话窗，接入智谱 `glm-4-flash`；每次提问自动注入「桌面状态快照」（分类与数量、未分类清单、所在页面），能直接回答「还有几个没整理」；支持 function calling：查询（`count_uncategorized` / `list_by_category`）与动作（切主题 / 番茄钟开关与默认时长 / 翻页 / 召唤桌宠 / 新建倒计时与计划 / 标记计划完成 / 新建改名分类）——说一句「切深色」「设个番茄钟」「把桌宠叫出来」「加个考研倒计时，2027 年 12 月 20 号」就真的执行；删除倒计时 / 计划 / 分类一律先出**确认卡片**，点「确认删除」才落盘；支持多轮对话（自动带最近 8 轮历史，追问「就是桌面上那些」不会失忆）；支持归类提案——「把没整理的都归到办公」会生成一张**待确认卡片**，用户点「应用」才写盘、点「撤销」可回退，模型无法直接改你的数据；子线程请求、主线程回调；断网、无 Key、限流时全部友好兜底，**不崩溃** |
 | **数据统计与管理** | 桌面项目总数、归类覆盖率、类型分布，以及专注轮数、累计时长、计划完成率；配置支持导出 / 导入（校验 + 自动备份）/ 清理 |
 
 ---
@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 13 个测试文件，347 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 14 个测试文件，390 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -279,7 +279,7 @@ python main.py
 python -m unittest discover -s tests -v
 ```
 
-预期输出 `Ran 347 tests ... OK`。GUI 冒烟测试在无显示环境下会自动跳过（`skipped`），不影响结果。
+预期输出 `Ran 390 tests ... OK`。GUI 冒烟测试在无显示环境下会自动跳过（`skipped`），不影响结果。
 
 ### 6. 打包为单文件 exe
 
@@ -368,7 +368,7 @@ SJ-desktop-manager/
 │   ├── navicons.py          #   侧边栏线性图标
 │   └── category_ops.py      #   分类交互编排
 │
-├── tests/                   # 347 项自动化测试
+├── tests/                   # 390 项自动化测试
 │   ├── test_core.py         #   配置 / 扫描 / 倒计时 / 撤销
 │   ├── test_ai_client.py    #   AI 客户端错误分支（含 Mock 网络）
 │   ├── test_gui.py          #   GUI 冒烟
@@ -656,7 +656,7 @@ core/                domain layer, tkinter-free and unit-testable
   hotkey.py undo.py countdown.py dpi.py
 gui/                 presentation layer (tkinter)
   app.py pages.py widgets.py pet.py theme.py tokens.py fonts.py navicons.py
-tests/               347 tests: core logic, AI errors, context, history, tools, assign, pet
+tests/               390 tests: core logic, AI errors, context, history, tools, assign, data ops
 tools/               build and asset-generation scripts (not shipped)
 assets/              screenshots, icons, pet sprites
 .github/workflows/   CI: 2 operating systems x 4 Python versions

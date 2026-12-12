@@ -188,6 +188,56 @@ class TestToolLoop(unittest.TestCase):
         self.assertEqual(answer, "普通回答")
         self.assertNotIn("tools", self.posted[0])
 
+    def test_retries_when_no_tool_called_on_action(self):
+        """模型只口头答应（一次函数都没调）：追加提示重问一轮。
+
+        这类「幻觉执行」比不支持更危险——用户会以为事情已经办好。
+        """
+        self._script([self._answer("已经帮你记好啦"),
+                      self._answer("抱歉，我还没真的记下来")])
+        ran = []
+        answer = ai_client.ask_ai(
+            "记一下我要买菜", tools=ai_tools.TOOLS,
+            tool_runner=lambda n, a: ran.append(n) or "{}")
+        self.assertEqual(answer, "抱歉，我还没真的记下来")
+        self.assertEqual(ran, [], "没有函数调用就不该凭空执行工具")
+        self.assertEqual(len(self.posted), 2, "应重问一轮")
+        msgs = self.posted[-1]["messages"]
+        self.assertTrue(any("没有调用任何函数" in m.get("content", "")
+                            for m in msgs), "重问时要带上提示")
+
+    def test_no_retry_for_question(self):
+        """问句不触发重问：一次回答就结束，别为聊天多烧一次请求。"""
+        self._script([self._answer("26 个都归好类了")])
+        answer = ai_client.ask_ai("还有几个软件没整理", tools=ai_tools.TOOLS,
+                                  tool_runner=lambda n, a: "{}")
+        self.assertEqual(answer, "26 个都归好类了")
+        self.assertEqual(len(self.posted), 1)
+
+    def test_retry_only_once(self):
+        """重问之后仍然没调函数也要收口，不能无限追问。"""
+        self._script([self._answer("已经做好了"), self._answer("嗯，好了")])
+        ai_client.ask_ai("把桌宠叫出来", tools=ai_tools.TOOLS,
+                         tool_runner=lambda n, a: "{}")
+        self.assertEqual(len(self.posted), 2)
+
+
+class TestLooksLikeAction(unittest.TestCase):
+    def test_actions(self):
+        for s in ("加一个考研倒计时", "把买菜那条勾掉", "把工具分类改名叫开发",
+                  "以后番茄钟默认30分钟", "删掉考研倒计时", "把桌宠叫出来",
+                  "记一下我要买菜", "给我开个番茄钟"):
+            self.assertTrue(ai_client.looks_like_action(s), s)
+
+    def test_questions_are_not_actions(self):
+        for s in ("还有几个软件没整理", "桌宠开着吗", "工具分类里都有什么",
+                  "怎么设置番茄钟？", "现在是什么主题", "番茄钟还有多久"):
+            self.assertFalse(ai_client.looks_like_action(s), s)
+
+    def test_empty(self):
+        self.assertFalse(ai_client.looks_like_action(""))
+        self.assertFalse(ai_client.looks_like_action(None))
+
 
 class TestHistory(unittest.TestCase):
     """多轮历史：夹在 system 与当前问题之间，且不影响无历史的旧结构。

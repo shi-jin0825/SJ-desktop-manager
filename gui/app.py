@@ -1038,6 +1038,24 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
 
+    def _sync_pomo_spins(self):
+        """AI 改了默认时长后，把设置页那两个输入框就地刷成新值。
+
+        不刷的话用户会看到「输入框写着 45，但番茄钟实际开出来 30」——
+        和桌宠按钮那处是同一类问题：数据改了，界面还停在旧值上。
+        """
+        page = getattr(self, "_pages", {}).get("settings")
+        if page is None:
+            return
+        for attr, value in (("var_pomo", self.pomo_minutes),
+                            ("var_pomo_break", self.pomo_break)):
+            var = getattr(page, attr, None)
+            if var is not None:
+                try:
+                    var.set(int(value))
+                except (tk.TclError, ValueError):
+                    pass
+
     def _on_pet_closed(self):
         """桌宠被收起时的回调：同步设置页按钮状态。"""
         self._pet = None
@@ -1411,12 +1429,145 @@ class App(tk.Tk):
             return {"ok": True, "changed": True, "visible": False,
                     "message": "桌宠已经收起来了"}
 
+        if name == "set_pomodoro_defaults":
+            if self.pomodoro:
+                return {"ok": False,
+                        "error": "番茄钟正在跑，先结束它再改默认时长"}
+            self.set_pomo_minutes(args.get("focus_minutes"),
+                                  args.get("break_minutes"))
+            self._sync_pomo_spins()
+            return {"ok": True, "focus_minutes": self.pomo_minutes,
+                    "break_minutes": self.pomo_break,
+                    "message": "默认时长已改成专注 %d 分钟、休息 %d 分钟"
+                               % (self.pomo_minutes, self.pomo_break)}
+
+        if name == "add_countdown":
+            from core import countdown as cd
+            cid = self.cfg.add_countdown(args["title"], args["date"],
+                                         args.get("note", ""),
+                                         args.get("repeat", False))
+            self._ai_refresh_pages()
+            item = self.cfg.get_countdown(cid) or {}
+            info = cd.describe(item)
+            return {"ok": True, "id": cid, "title": item.get("title", ""),
+                    "date": item.get("date", ""), "days": info["days"],
+                    "message": "已新建倒计时「%s」：%s（%s）"
+                               % (item.get("title", ""), item.get("date", ""),
+                                  info["text"])}
+
+        if name == "add_plan":
+            pid = self.cfg.add_plan(args["title"], args.get("date", ""),
+                                    args.get("note", ""))
+            self._ai_refresh_pages()
+            item = self.cfg.get_plan(pid) or {}
+            date = item.get("date") or ""
+            return {"ok": True, "id": pid, "title": item.get("title", ""),
+                    "date": date,
+                    "message": "已新建计划「%s」%s"
+                               % (item.get("title", ""),
+                                  "，日期 %s" % date if date else "（不限日期）")}
+
+        if name == "set_plan_done":
+            from core.ai_data import match_title
+            # plans 是 @property，不能加括号（加了会 TypeError）
+            item, err = match_title(list(self.cfg.plans or []), args["title"],
+                                    "日程计划")
+            if err:
+                return {"ok": False, "error": err["error"],
+                        "candidates": err.get("candidates") or []}
+            done = bool(args.get("done", True))
+            title = item.get("title", "")
+            if bool(item.get("done")) == done:
+                return {"ok": True, "changed": False, "title": title,
+                        "done": done,
+                        "message": "「%s」本来就是%s的"
+                                   % (title, "已完成" if done else "未完成")}
+            self.cfg.update_plan(item.get("id"), done=done)
+            self._ai_refresh_pages()
+            return {"ok": True, "changed": True, "title": title, "done": done,
+                    "message": "已把「%s」标记为%s" % (title, "完成" if done else "未完成")}
+
+        if name == "remove_item":
+            return self._ai_propose_delete(args["kind"], args["title"])
+
+        if name == "add_category":
+            new_name = args["name"]
+            if not self.cfg.add_category(new_name):
+                return {"ok": False,
+                        "error": "「%s」这个分类已经存在（或名字不合法），换一个吧"
+                                 % new_name,
+                        "categories": list(self.cfg.categories)}
+            self._ai_refresh_pages()
+            return {"ok": True, "name": new_name,
+                    "categories": list(self.cfg.categories),
+                    "message": "已新建分类「%s」" % new_name}
+
+        if name == "rename_category":
+            old, new = args["old"], args["new"]
+            cats = list(self.cfg.categories)
+            if old not in cats:
+                return {"ok": False,
+                        "error": "没有叫「%s」的分类。现有分类：%s"
+                                 % (old, "、".join(cats) or "（还没有）")}
+            if old == new:
+                return {"ok": True, "changed": False, "message": "名字没变，还是「%s」" % old}
+            if new in cats:
+                return {"ok": False, "error": "已经有叫「%s」的分类了" % new}
+            self.cfg.rename_category(old, new)
+            self._ai_refresh_pages()
+            return {"ok": True, "changed": True, "old": old, "new": new,
+                    "message": "已把「%s」改名为「%s」，原来归在这个分类下的项目"
+                               "也跟着换了" % (old, new)}
+
         if name == "propose_assign":
             return self._ai_propose_assign(args)
 
         return {"ok": False, "error": "不支持的动作：%s" % name}
 
     # ---------------- AI 归类提案（写盘前必须用户确认） ----------------
+    def _ai_propose_delete(self, kind, title):
+        """挂一张「确认删除」的卡片，**不写盘**。
+
+        倒计时 / 计划 / 分类删了就没有回收站，所以和归类走同一条路子：
+        模型只负责说清要删哪一条，真正 remove 由用户点「确认删除」触发。
+        """
+        from core import ai_data
+
+        items = getattr(self, "_ai_items_cache", None) or self._ai_items()
+        try:
+            prop = ai_data.build_delete_proposal(kind, self.cfg, title, items)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+        pending = getattr(self, "_ai_pending", None)
+        if pending is None:
+            pending = self._ai_pending = []
+        pending.append(prop)
+        return {"ok": True, "status": "awaiting_confirmation",
+                "label": prop["label"], "title": prop["title"],
+                "message": "已生成删除「%s」的确认卡片，等用户点「确认删除」才会"
+                           "真的删掉——用户点之前不要说他删好了。"
+                           % prop["title"]}
+
+    def _ai_confirm_delete(self, prop):
+        """用户点了「确认删除」：真正落盘（卡片按钮直接调，已在主线程）。"""
+        from core.ai_data import KIND_CATEGORY, KIND_COUNTDOWN, KIND_PLAN
+
+        kind, target = prop.get("kind"), prop.get("target")
+        ok = False
+        if kind == KIND_COUNTDOWN:
+            ok = self.cfg.remove_countdown(target)
+        elif kind == KIND_PLAN:
+            ok = self.cfg.remove_plan(target)
+        elif kind == KIND_CATEGORY:
+            if target in self.cfg.categories:
+                self.cfg.remove_category(target)
+                ok = True
+        prop["state"] = "applied" if ok else "failed"
+        if ok:
+            self._ai_refresh_pages()
+        return ok
+
     def _ai_propose_assign(self, args):
         """算出「哪些项要归到哪个分类」，**不写盘**，挂到待确认列表等界面画卡片。
 
@@ -1544,7 +1695,8 @@ class App(tk.Tk):
 
                 # 把用户现有分类名注入 schema，模型才不会现编分类名
                 tool_schema = ai_actions.tool_schemas(self.pomo_minutes,
-                                                      self.cfg.categories)
+                                                      self.cfg.categories,
+                                                      self.pomo_break)
             answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT,
                             ctx, tools=tool_schema, tool_runner=tool_runner,
                             history=history)

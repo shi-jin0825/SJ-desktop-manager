@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.25"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.26"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2703,6 +2703,10 @@ class AIChatDialog(tk.Toplevel):
         for w in frame.winfo_children():
             w.destroy()
 
+        # kind 缺省 = 归类提案（历史 payload 没有这个字段，得兼容）
+        if (payload.get("kind") or "assign") != "assign":
+            return self._fill_delete_card(frame, payload)
+
         state = payload.get("state") or "pending"
         cat = payload.get("category") or ""
         head = {
@@ -2735,6 +2739,57 @@ class AIChatDialog(tk.Toplevel):
             ModernButton(row, text=text,
                          command=lambda h=handler: h(frame, payload),
                          c=c, primary=style is True, danger=style == "danger",
+                         height=BTN_H_SM, padx=SP["md"],
+                         font=font(FS["sm"]), icon_size=16,
+                         bg=c["panel_bg"]).pack(side="left", padx=SP["xs"])
+
+    def _fill_delete_card(self, frame, payload):
+        """删除确认卡片：倒计时 / 日程计划 / 分类共用。
+
+        和归类卡片的关键差别是**没有「撤销」**——这些东西 del 完就没了，
+        config.json 里没有回收站。所以 pending 状态下必须把「不可撤销」写在
+        明面上，按钮也用 danger 色。
+        """
+        c = self.C
+        state = payload.get("state") or "pending"
+        label = payload.get("label") or "项目"
+        title = payload.get("title") or ""
+
+        if state == "cancelled":
+            head = "✕ 已取消 · %s" % title
+        else:
+            prefix = {"pending": "🗑 删除%s",
+                      "applied": "✅ 已删除%s",
+                      "failed": "⚠️ 没删掉%s"}.get(state, "删除%s")
+            head = (prefix % label) + " · " + title
+
+        tk.Label(frame, text=head, bg=c["panel_bg"], fg=c["text"],
+                 font=font(FS["sm"], "bold"), anchor="w").pack(
+            fill="x", padx=px(14), pady=(px(12), px(4)))
+
+        desc = payload.get("desc") or ""
+        if state == "pending":
+            desc += "\n这一步不可撤销，点「确认删除」才会真的删掉"
+        elif state == "applied":
+            desc += "\n已经删掉了"
+        elif state == "failed":
+            desc += "\n可能它已经被别处删掉了"
+        tk.Label(frame, text=desc, justify="left",
+                 bg=c["panel_bg"], fg=c["text_muted"],
+                 font=font(FS["xs"]), anchor="w",
+                 wraplength=self.CHAT_MAX_W - px(60)).pack(
+            fill="x", padx=px(14), pady=(0, px(10)))
+
+        if state != "pending":
+            return
+
+        row = tk.Frame(frame, bg=c["panel_bg"])
+        row.pack(fill="x", padx=px(12), pady=(0, px(12)))
+        for text, handler, style in (("确认删除", self._on_card_confirm, "danger"),
+                                     ("取消", self._on_card_cancel, None)):
+            ModernButton(row, text=text,
+                         command=lambda h=handler: h(frame, payload),
+                         c=c, primary=False, danger=style == "danger",
                          height=BTN_H_SM, padx=SP["md"],
                          font=font(FS["sm"]), icon_size=16,
                          bg=c["panel_bg"]).pack(side="left", padx=SP["xs"])
@@ -2772,12 +2827,30 @@ class AIChatDialog(tk.Toplevel):
         self._bubble("✅ 已把 %d 个项目归到「%s」。要反悔就跟我说「撤销」。"
                      % (n, payload.get("category") or ""), "momo")
 
+    def _on_card_confirm(self, frame, payload):
+        """删除卡片的「确认删除」：这里才真正落盘。"""
+        if (payload.get("state") or "pending") != "pending":
+            return
+        ok = self.app._ai_confirm_delete(payload)
+        self._fill_card(frame, payload)
+        self._scroll_bottom()
+        label = payload.get("label") or "项目"
+        title = payload.get("title") or ""
+        if ok:
+            self._bubble("🗑 已经把%s「%s」删掉了。" % (label, title), "momo")
+        else:
+            self._bubble("没删掉「%s」，它可能已经不在了。" % title, "momo")
+
     def _on_card_cancel(self, frame, payload):
         if (payload.get("state") or "pending") != "pending":
             return
         payload["state"] = "cancelled"
         self._fill_card(frame, payload)
-        self._bubble("好，这次不动它们。", "momo")
+        if (payload.get("kind") or "assign") == "assign":
+            self._bubble("好，这次不动它们。", "momo")
+        else:
+            self._bubble("好，那就不删「%s」。" % (payload.get("title") or ""),
+                         "momo")
 
     def _on_card_undo(self, frame, payload):
         if (payload.get("state") or "") != "applied":

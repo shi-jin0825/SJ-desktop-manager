@@ -20,6 +20,7 @@
 import copy
 import json
 
+from core.ai_data import MAX_CATEGORY, clean_text, normalize_date
 from core.ai_tools import TOOLS as QUERY_TOOLS
 
 SET_THEME = "set_theme"
@@ -28,7 +29,30 @@ STOP_POMO = "stop_pomodoro"
 OPEN_PAGE = "open_page"
 SHOW_PET = "show_pet"
 HIDE_PET = "hide_pet"
+SET_POMO_DEFAULTS = "set_pomodoro_defaults"
+ADD_COUNTDOWN = "add_countdown"
+ADD_PLAN = "add_plan"
+SET_PLAN_DONE = "set_plan_done"
+REMOVE_ITEM = "remove_item"
+ADD_CATEGORY = "add_category"
+RENAME_CATEGORY = "rename_category"
 PROPOSE_ASSIGN = "propose_assign"
+
+# `remove_item` 的 kind：一个函数覆盖三类删除，避免工具表里顶出三个几乎同名的
+# 「remove_xxx」，模型在十几个函数里挑更容易选错。
+REMOVABLE = {
+    "countdown": "倒计时",
+    "plan": "日程计划",
+    "category": "分类",
+}
+_KIND_ALIASES = {
+    "countdown": "countdown", "countdowns": "countdown",
+    "倒计时": "countdown", "倒数日": "countdown",
+    "plan": "plan", "plans": "plan",
+    "计划": "plan", "日程": "plan", "日程计划": "plan", "待办": "plan",
+    "category": "category", "categories": "category",
+    "分类": "category",
+}
 
 # 页面 key -> 中文名。与 gui/app.py 的 NAV_ITEMS 一一对应（有测试卡一致性）。
 PAGES = {
@@ -152,6 +176,156 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": SET_POMO_DEFAULTS,
+            "description": (
+                "修改番茄钟的**默认时长**（以后每次开始都用它）。用户说「以后番茄钟"
+                "默认 30 分钟 / 休息改成 10 分钟 / 把专注时长设成 50」时调用。"
+                "只改默认值，不会开始计时；要立刻开始一个请用 start_pomodoro。"
+                "两个参数至少给一个，单位都是分钟。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "focus_minutes": {"type": "integer",
+                                      "description": "默认专注时长（分钟）"},
+                    "break_minutes": {"type": "integer",
+                                      "description": "默认休息时长（分钟）"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ADD_COUNTDOWN,
+            "description": (
+                "新建一个倒计时（倒数日）。用户说「加一个考研倒计时，12 月 20 号」"
+                "「记一下离生日还有多少天（每年都过）」时调用。"
+                "date 必须是具体日期，格式 2026-12-20；用户说「明天」「下周五」"
+                "这种相对说法，请按快照里的当前日期自己换算成具体日期再传。"
+                "repeat=true 表示每年循环（生日、纪念日）。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "倒计时名称"},
+                    "date": {"type": "string",
+                             "description": "目标日期，YYYY-MM-DD"},
+                    "note": {"type": "string", "description": "备注，可不传"},
+                    "repeat": {"type": "boolean",
+                               "description": "是否每年循环，默认 false"},
+                },
+                "required": ["title", "date"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ADD_PLAN,
+            "description": (
+                "新建一条日程计划（待办）。用户说「加个计划：周五交周报」"
+                "「记一下我要买菜」时调用。date 可不传，表示不限日期的待办；"
+                "传就必须是具体日期 YYYY-MM-DD（相对说法请先换算）。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "计划内容"},
+                    "date": {"type": "string",
+                             "description": "计划日期 YYYY-MM-DD，不传=不限日期"},
+                    "note": {"type": "string", "description": "备注，可不传"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": SET_PLAN_DONE,
+            "description": (
+                "把某条日程计划标记为已完成 / 未完成。用户说「周报做完了」"
+                "「把买菜那条勾掉」「刚才那条重新标成没做」时调用。"
+                "title 用计划的原标题；done 不传等于 true。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "计划标题"},
+                    "done": {"type": "boolean",
+                             "description": "true=已完成，false=改回未完成"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": REMOVE_ITEM,
+            "description": (
+                "删除一条倒计时 / 日程计划 / 分类。**这个函数不会立刻删除**："
+                "只会生成一张待确认卡片，用户点「确认删除」后才真正删掉，"
+                "所以你可以放心调用。用户说「删掉考研倒计时」「把买菜那个计划去掉」"
+                "「不要「娱乐」这个分类了」时调用。"
+                "kind 取 countdown / plan / category；title（分类就是分类名）"
+                "用原名，不确定就先按快照里的名字传，找不到会把现有清单回给你。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string",
+                             "enum": list(REMOVABLE.keys()),
+                             "description": "countdown=倒计时, plan=日程计划, "
+                                            "category=分类"},
+                    "title": {"type": "string",
+                              "description": "要删除的那一条的名字 / 标题"},
+                },
+                "required": ["kind", "title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": ADD_CATEGORY,
+            "description": (
+                "新建一个分类。用户说「加一个「学习」分类」「建个娱乐分类」时调用。"
+                "只能建空的分类，把项目放进去要用 propose_assign。名字不能和现有分类重复。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string",
+                             "description": "新分类名（不超过 20 个字）"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": RENAME_CATEGORY,
+            "description": (
+                "给分类改名，已经归在这个分类下的项目会一起转到新名字下。"
+                "用户说「把「工具」改叫「开发」」「娱乐分类改名叫游戏」时调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "old": {"type": "string", "description": "现有分类名"},
+                    "new": {"type": "string", "description": "新分类名"},
+                },
+                "required": ["old", "new"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": PROPOSE_ASSIGN,
             "description": (
                 "把桌面项目归到某个分类。**这个函数不会立刻改动数据**：它只会生成"
@@ -182,19 +356,23 @@ TOOLS = [
 ALL_TOOLS = list(QUERY_TOOLS) + TOOLS
 
 ACTION_NAMES = frozenset((SET_THEME, START_POMO, STOP_POMO, OPEN_PAGE,
-                          SHOW_PET, HIDE_PET, PROPOSE_ASSIGN))
+                          SHOW_PET, HIDE_PET, SET_POMO_DEFAULTS,
+                          ADD_COUNTDOWN, ADD_PLAN, SET_PLAN_DONE, REMOVE_ITEM,
+                          ADD_CATEGORY, RENAME_CATEGORY, PROPOSE_ASSIGN))
 
 
-def tool_schemas(pomo_default=None, categories=None) -> list:
+def tool_schemas(pomo_default=None, categories=None, pomo_break=None) -> list:
     """本次请求要用的工具表（深拷贝，绝不改 ALL_TOOLS）。
 
-    两处「把当前状态写进描述」的处理，都是为了少让模型自己猜：
+    三处「把当前状态写进描述」的处理，都是为了少让模型自己猜：
 
     * 番茄钟默认时长：只说「不填用默认时长」，模型会自行脑补成 25 分钟
       （番茄工作法的经典值），把用户在设置页填的 45 悄悄改掉。给它具体数字，
       它才会老实留空。
     * 已有分类名：注入成 `category` 的 enum。不给的话模型会现编一个
       「开发工具」「办公软件」之类的名字，然后被校验拦下来，白白多一轮往返。
+    * 改默认时长时同理：得先知道现在是多少，用户说「休息改成 10 分钟」时
+      才能只动休息那一项。
     """
     tools = copy.deepcopy(ALL_TOOLS)
     cats = [str(c) for c in (categories or ()) if str(c).strip()]
@@ -204,6 +382,11 @@ def tool_schemas(pomo_default=None, categories=None) -> list:
             fn["description"] += (
                 "用户当前设置的默认时长是 %d 分钟：用户没说分钟数时"
                 "不要传 minutes，应用会自动用它。" % int(pomo_default))
+        if fn["name"] == SET_POMO_DEFAULTS and pomo_default:
+            now = "当前默认专注 %d 分钟" % int(pomo_default)
+            if pomo_break:
+                now += "、休息 %d 分钟" % int(pomo_break)
+            fn["description"] += now + "。只改用户提到的那一项，另一项别动。"
         if fn["name"] == PROPOSE_ASSIGN and cats:
             fn["parameters"]["properties"]["category"]["enum"] = cats
             fn["description"] += ("用户现有的分类是：%s。category 只能从这些里面选。"
@@ -253,6 +436,78 @@ def validate(name: str, args: dict) -> dict:
             raise ValueError("page 只能是 %s 之一（收到 %r）"
                              % (" / ".join(PAGES), raw))
         return {"page": page}
+
+    if name == SET_POMO_DEFAULTS:
+        vals = {}
+        for key, label in (("focus_minutes", "专注时长"),
+                           ("break_minutes", "休息时长")):
+            raw = args.get(key)
+            if raw is None or raw == "":
+                continue
+            if isinstance(raw, bool):        # bool 是 int 子类，先排掉
+                raise ValueError("%s必须是整数分钟数" % label)
+            try:
+                mins = int(raw)
+            except (TypeError, ValueError):
+                raise ValueError("%s必须是整数分钟数（收到 %r）" % (label, raw))
+            if not (POMO_MIN <= mins <= POMO_MAX):
+                raise ValueError("%s需在 %d～%d 分钟之间（收到 %d）"
+                                 % (label, POMO_MIN, POMO_MAX, mins))
+            vals[key] = mins
+        if not vals:
+            raise ValueError("focus_minutes 与 break_minutes 至少要给一个")
+        return vals
+
+    if name == ADD_COUNTDOWN:
+        repeat = bool(args.get("repeat"))
+        return {
+            "title": clean_text(args.get("title"), "倒计时标题"),
+            # 循环倒计时只给「3-5」时顺延到下一次，正好对上「下次过生日」
+            "date": normalize_date(args.get("date"), "到期日期",
+                                   required=True, future_if_past=repeat),
+            "note": clean_text(args.get("note"), "备注", required=False),
+            "repeat": repeat,
+        }
+
+    if name == ADD_PLAN:
+        return {
+            "title": clean_text(args.get("title"), "计划标题"),
+            "date": normalize_date(args.get("date"), "计划日期", required=False),
+            "note": clean_text(args.get("note"), "备注", required=False),
+        }
+
+    if name == SET_PLAN_DONE:
+        raw = args.get("done", True)
+        if isinstance(raw, str):
+            # 模型偶尔把布尔写成字符串；"false"/"否"/"0" 才当成未完成
+            done = raw.strip().lower() not in ("false", "0", "no", "否", "没")
+        else:
+            done = bool(raw)
+        return {"title": clean_text(args.get("title"), "计划标题"), "done": done}
+
+    if name == REMOVE_ITEM:
+        raw_kind = str(args.get("kind", "")).strip()
+        kind = _KIND_ALIASES.get(raw_kind.lower()) or _KIND_ALIASES.get(raw_kind)
+        if kind not in REMOVABLE:
+            raise ValueError("kind 只能是 %s 之一（收到 %r）"
+                             % (" / ".join(REMOVABLE), raw_kind))
+        label = REMOVABLE[kind]
+        # 分类名上限更小；标题允许 40 字
+        limit = MAX_CATEGORY if kind == "category" else None
+        title = clean_text(args.get("title") or args.get("name"),
+                           "%s名字" % label,
+                           limit=limit if limit else 40)
+        return {"kind": kind, "title": title}
+
+    if name == ADD_CATEGORY:
+        return {"name": clean_text(args.get("name"), "分类名",
+                                   limit=MAX_CATEGORY)}
+
+    if name == RENAME_CATEGORY:
+        return {
+            "old": clean_text(args.get("old"), "原分类名", limit=MAX_CATEGORY),
+            "new": clean_text(args.get("new"), "新分类名", limit=MAX_CATEGORY),
+        }
 
     if name == PROPOSE_ASSIGN:
         category = str(args.get("category", "")).strip()

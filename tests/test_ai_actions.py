@@ -16,7 +16,11 @@ class TestSchemas(unittest.TestCase):
         names = [t["function"]["name"] for t in ai_actions.TOOLS]
         self.assertEqual(names, ["set_theme", "start_pomodoro",
                                  "stop_pomodoro", "open_page",
-                                 "show_pet", "hide_pet", "propose_assign"])
+                                 "show_pet", "hide_pet",
+                                 "set_pomodoro_defaults", "add_countdown",
+                                 "add_plan", "set_plan_done", "remove_item",
+                                 "add_category", "rename_category",
+                                 "propose_assign"])
 
     def test_all_tools_merge_queries_and_actions(self):
         from core.ai_tools import TOOLS as QUERIES
@@ -153,6 +157,120 @@ class TestValidatePet(unittest.TestCase):
                    for t in ai_actions.TOOLS}
         self.assertIn("打开", by_name[ai_actions.SHOW_PET])
         self.assertIn("收起", by_name[ai_actions.HIDE_PET])
+
+
+class TestValidateCountdown(unittest.TestCase):
+    def test_date_forms(self):
+        for raw, want in (("2027-12-20", "2027-12-20"),
+                          ("2027/12/20", "2027-12-20"),
+                          ("2027年12月20日", "2027-12-20")):
+            out = ai_actions.validate(ai_actions.ADD_COUNTDOWN,
+                                      {"title": "考研", "date": raw})
+            self.assertEqual(out["date"], want)
+            self.assertFalse(out["repeat"])
+
+    def test_month_day_fills_year(self):
+        """生日 / 纪念日用户只说月日：循环的要顺延到下一次。"""
+        out = ai_actions.validate(ai_actions.ADD_COUNTDOWN,
+                                  {"title": "生日", "date": "3-5", "repeat": True})
+        self.assertTrue(out["date"].endswith("-03-05"))
+        self.assertTrue(out["repeat"])
+        # 非循环的按今年补，不擅自推到明年
+        out2 = ai_actions.validate(ai_actions.ADD_COUNTDOWN,
+                                   {"title": "会议", "date": "12-20"})
+        self.assertTrue(out2["date"].endswith("-12-20"))
+
+    def test_relative_date_rejected(self):
+        """「明天」不在这里换算：模型看得到快照时间，让它自己算。"""
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.ADD_COUNTDOWN,
+                                {"title": "x", "date": "明天"})
+
+    def test_title_required_and_no_newline(self):
+        for bad in ({}, {"title": "  ", "date": "2026-12-20"},
+                    {"title": "a\nb", "date": "2026-12-20"}):
+            with self.assertRaises(ValueError):
+                ai_actions.validate(ai_actions.ADD_COUNTDOWN, bad)
+
+    def test_long_title_rejected(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.ADD_COUNTDOWN,
+                                {"title": "x" * 41, "date": "2026-12-20"})
+
+
+class TestValidatePlan(unittest.TestCase):
+    def test_date_optional(self):
+        out = ai_actions.validate(ai_actions.ADD_PLAN, {"title": "买菜"})
+        self.assertEqual(out["date"], "")
+
+    def test_bad_date_rejected(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.ADD_PLAN,
+                                {"title": "买菜", "date": "下周"})
+
+    def test_done_variants(self):
+        for raw, want in ((True, True), ("false", False), ("否", False),
+                          ("0", False), (False, False)):
+            out = ai_actions.validate(ai_actions.SET_PLAN_DONE,
+                                      {"title": "周报", "done": raw})
+            self.assertEqual(out["done"], want)
+        self.assertTrue(ai_actions.validate(ai_actions.SET_PLAN_DONE,
+                                            {"title": "周报"})["done"])
+
+
+class TestValidateRemove(unittest.TestCase):
+    def test_kind_aliases(self):
+        for raw, want in (("countdown", "countdown"), ("倒计时", "countdown"),
+                          ("plan", "plan"), ("日程", "plan"),
+                          ("category", "category"), ("分类", "category")):
+            out = ai_actions.validate(ai_actions.REMOVE_ITEM,
+                                      {"kind": raw, "title": "考研"})
+            self.assertEqual(out["kind"], want)
+
+    def test_bad_kind(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.REMOVE_ITEM,
+                                {"kind": "file", "title": "x"})
+
+    def test_category_name_limit(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.REMOVE_ITEM,
+                                {"kind": "category", "title": "x" * 21})
+
+
+class TestValidateCategory(unittest.TestCase):
+    def test_basic(self):
+        self.assertEqual(ai_actions.validate(ai_actions.ADD_CATEGORY,
+                                             {"name": " 学习 "}), {"name": "学习"})
+        self.assertEqual(ai_actions.validate(ai_actions.RENAME_CATEGORY,
+                                             {"old": "工具", "new": "开发"}),
+                         {"old": "工具", "new": "开发"})
+
+    def test_empty_rejected(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.ADD_CATEGORY, {"name": ""})
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.RENAME_CATEGORY, {"old": "工具"})
+
+
+class TestValidatePomoDefaults(unittest.TestCase):
+    def test_one_or_both(self):
+        self.assertEqual(ai_actions.validate(ai_actions.SET_POMO_DEFAULTS,
+                                             {"focus_minutes": 30}),
+                         {"focus_minutes": 30})
+        self.assertEqual(ai_actions.validate(ai_actions.SET_POMO_DEFAULTS,
+                                             {"break_minutes": "10"}),
+                         {"break_minutes": 10})
+
+    def test_requires_one(self):
+        with self.assertRaises(ValueError):
+            ai_actions.validate(ai_actions.SET_POMO_DEFAULTS, {})
+
+    def test_bool_and_range(self):
+        for bad in (True, 0, ai_actions.POMO_MAX + 1, "半小时"):
+            with self.assertRaises(ValueError):
+                ai_actions.validate(ai_actions.SET_POMO_DEFAULTS,
+                                    {"focus_minutes": bad})
 
 
 class TestRunner(unittest.TestCase):
