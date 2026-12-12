@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.18"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.19"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -126,6 +126,9 @@ class CategoryWindow(tk.Toplevel):
 
     def __init__(self, master, category, items, config, on_change, theme=None):
         super().__init__(master)
+        # 先藏：列数和卡片尺寸要按真实内宽算，算完再露面，否则会先以默认
+        # 尺寸出现在屏幕角上，再「啪」地跳到位
+        self.withdraw()
         c = theme or get_theme(DEFAULT_THEME)
         self.C = c
         self.title(f"📁 {category}")
@@ -164,6 +167,7 @@ class CategoryWindow(tk.Toplevel):
         self.frame.pack(fill="both", expand=True, padx=SP["md"], pady=SP["xs"])
         self.frame.bind("<Configure>", self._on_resize)
         self._render()
+        self.deiconify()        # 内容按内宽排好版才露面（见开头 withdraw）
 
     def _plan_for(self, width):
         """按内容区宽度定列数与卡片尺寸：首帧和后续 resize 走同一条路。"""
@@ -1279,10 +1283,10 @@ class DesktopPage(BasePage):
         win = tk.Toplevel(self.app)
         win.title("管理分类")
         win.transient(self.app)
+        win.withdraw()          # 先藏，行数 / 按钮都摆好再露面（不闪、不跳位）
         center_window(win, px(330), px(380), self.app)
         win.configure(bg=c["dialog_bg"])
         win.resizable(False, False)
-        win.grab_set()
 
         dialog_header(win, c, "管理分类")
         top = tk.Frame(win, bg=c["dialog_bg"])
@@ -1362,6 +1366,8 @@ class DesktopPage(BasePage):
         lst.bind("<Double-Button-1>", lambda e: do_rename())
         reload()
         win.protocol("WM_DELETE_WINDOW", win.destroy)
+        win.deiconify()
+        win.grab_set()          # 必须在映射之后，否则 not viewable
 
     def _open_desktop(self):
         open_target(get_desktop_paths()[0])
@@ -1925,10 +1931,10 @@ class CountdownDialog(tk.Toplevel):
         self.item = item or {}
         self.on_save = on_save
         self.title("编辑倒计时" if item else "新建倒计时")
+        self.withdraw()         # 先藏：表单摆好再露面，避免默认小窗闪一下再跳位
         center_window(self, self.WIDTH, self.HEIGHT, master)
         self.configure(bg=c["dialog_bg"])
         self.transient(master)
-        self.grab_set()
 
         dialog_header(self, c, self.title())
 
@@ -1959,6 +1965,8 @@ class CountdownDialog(tk.Toplevel):
 
         self.bind("<Return>", lambda e: self._save())
         self.bind("<Escape>", lambda e: self.destroy())
+        self.deiconify()
+        self.grab_set()         # 必须在映射之后，否则 not viewable
 
     def _row(self, parent, label, var, row):
         c = self.C
@@ -2107,10 +2115,10 @@ class PlanDialog(tk.Toplevel):
         self.item = item or {}
         self.on_save = on_save
         self.title("编辑计划" if item else "新建计划")
+        self.withdraw()         # 先藏：表单摆好再露面，避免默认小窗闪一下再跳位
         center_window(self, self.WIDTH, self.HEIGHT, master)
         self.configure(bg=c["dialog_bg"])
         self.transient(master)
-        self.grab_set()
 
         dialog_header(self, c, self.title())
 
@@ -2141,6 +2149,8 @@ class PlanDialog(tk.Toplevel):
 
         self.bind("<Return>", lambda e: self._save())
         self.bind("<Escape>", lambda e: self.destroy())
+        self.deiconify()
+        self.grab_set()         # 必须在映射之后，否则 not viewable
 
     # 表单行与倒计时弹窗同款
     def _row(self, parent, label, var, row):
@@ -2300,6 +2310,7 @@ class PomodoroDialog(tk.Toplevel):
         self.on_start = on_start
         c = self.C = get_theme(getattr(app, "theme_name", DEFAULT_THEME))
         self.title("🍅 番茄钟")
+        self.withdraw()         # 先藏：滚轮和按钮摆好再露面（不闪、不跳位）
         center_window(self, self.W, self.H, master)
         self.configure(bg=c["dialog_bg"])
         self.resizable(False, False)
@@ -2368,6 +2379,7 @@ class PomodoroDialog(tk.Toplevel):
         ModernButton(btns, text="取消", command=self.destroy, c=c,
                      bg=c["dialog_bg"]).pack(side="left", padx=SP["sm"])
 
+        self.deiconify()        # 先露面再抢焦点：未映射的窗口 focus_set 不生效
         self.spin_focus.focus_set()
         self.bind("<Return>", lambda e: self._ok())
         self.bind("<Escape>", lambda e: self.destroy())
@@ -2375,7 +2387,7 @@ class PomodoroDialog(tk.Toplevel):
             self.transient(master)
         except tk.TclError:
             pass
-        self.grab_set()
+        self.grab_set()         # 必须在映射之后，否则 not viewable
 
     def _set_focus(self, minutes):
         self.spin_focus.delete(0, "end")
@@ -2414,6 +2426,7 @@ class HotkeyDialog(tk.Toplevel):
             "hotkey_mod", hotkey.MOD_CONTROL | hotkey.MOD_ALT) or 0)
         self.vk = int(app.cfg.get_setting("hotkey_vk", ord("M")) or 0)
         self.title("⌨ 设置全局热键")
+        self.withdraw()         # 先藏：按键提示和按钮摆好再露面（不闪、不跳位）
         center_window(self, self.W, self.H, master)
         self.configure(bg=c["dialog_bg"])
         self.resizable(False, False)
@@ -2440,12 +2453,13 @@ class HotkeyDialog(tk.Toplevel):
                      c=c).pack(side="left", padx=SP["sm"])
 
         self.bind("<KeyPress>", self._on_key)
+        self.deiconify()        # 先露面再抢焦点：未映射的窗口 focus_set 不生效
         self.focus_set()
         try:
             self.transient(master)
         except tk.TclError:
             pass
-        self.grab_set()
+        self.grab_set()         # 必须在映射之后，否则 not viewable
 
     def _on_key(self, e):
         if e.keysym == "Escape":
@@ -2491,6 +2505,10 @@ class AIChatDialog(tk.Toplevel):
 
     def __init__(self, master, app):
         super().__init__(master)
+        # 先藏起来再搭内容：Toplevel 一 update_idletasks 就会以默认尺寸出现在
+        # 屏幕某处，再被 center_window 挪两次，看起来就是「弹出来跳一下」。
+        # 隐藏时把尺寸 / 位置一次算完，最后 deiconify 直接出现在终点。
+        self.withdraw()
         self.app = app
         c = self.C = get_theme(getattr(app, "theme_name", DEFAULT_THEME))
         self.title("🤖 墨墨 AI 助手")
@@ -2528,6 +2546,7 @@ class AIChatDialog(tk.Toplevel):
             pass
         self.after(50, self._entry.focus_set)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.deiconify()        # 内容就位才露面（见开头 withdraw）
 
     # ---- 气泡渲染 ----
     def _bubble(self, text, who="momo"):

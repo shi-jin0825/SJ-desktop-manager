@@ -3,6 +3,36 @@
 > 本文件收录「墨墨桌面管理助手」的完整版本历史。README 只保留最近三个版本的摘要，
 > 完整记录统一维护在此，方便按版本回溯。
 
+### v1.18.19 — 弹窗先藏后排，不再「以小窗闪一下再跳到位」
+
+点顶栏星芒，AI 对话窗会先以 236×200 的默认尺寸出现在屏幕某处，再被挪到
+居中位置——看起来就是「弹出来跳一下」。其它弹窗（管理分类、倒计时、计划、
+番茄钟、热键）同样有这个问题，只是窗口小、跳得没那么显眼。
+
+**根因**：`Toplevel` 一执行 `update_idletasks()` 就会以默认尺寸 map 出来，
+而 `center_window()` 里正是先 `update_idletasks()` 再设几何；设完还要读回
+`winfo_rootx/y` 做一次外框补偿（客户区比外框偏 13px / 标题栏 58px），于是
+窗口在屏幕上被摆了两次。
+
+**改法**：所有弹窗改成「先 `withdraw()` 再搭内容，布局和位置都算好后
+`deiconify()`」。隐藏期间只设一次 geometry，露面即终点，中间态永远不会
+画出来。配套两处顺序：
+
+- `grab_set()` 从构造函数头部移到 `deiconify()` 之后——未映射窗口 grab 会
+  报 `grab failed: window not viewable`；
+- 番茄钟 / 热键两个弹窗的 `focus_set()` 也放到 `deiconify()` 之后，否则
+  未映射窗口抢不到焦点。
+
+覆盖 7 处：`CategoryWindow`、管理分类、`CountdownDialog`、`PlanDialog`、
+`PomodoroDialog`、`HotkeyDialog`、`AIChatDialog`。`center_window()` 本身
+没动（主窗口也用它，主窗口不能 withdraw）。
+
+**实测**（`probe_dialog_show.py`）：逐个弹窗抓 `<Configure>` 序列，六个
+弹窗的 `sizes` 与 `positions` 集合都只剩一项（目标尺寸 / 最终位置），
+不再出现 236×200 之类的中间几何；grab 全部成功、两个抢焦点的弹窗
+`focus_get()` 落在窗内。`probe_ai_map.py` 里 AI 窗的 map 从「默认几何 →
+两次移动」变成「一次到位」。测试 234 条全过。
+
 ### v1.18.18 — 顶栏两颗图标按钮进 Tab 链，焦点环改为逐像素渲染
 
 上一轮把胶囊按钮键盘化后，顶栏的「问墨墨」和「深浅色切换」还留在链外：
