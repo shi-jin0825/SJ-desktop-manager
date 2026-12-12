@@ -463,6 +463,13 @@ class App(tk.Tk):
             command=self.toggle_theme, bg=self.C["topbar_bg"],
             tooltip=self._theme_tip())
         self.theme_btn.pack(side="right", padx=(SP["none"], SP["xl"]))
+        # AI 助手常驻入口：跟着主题按钮排在它左边。助手是「随时问一句」的
+        # 能力，每页都该够得着——放在设置页要滚一屏多才找到。
+        self.ai_btn = IconButton(
+            topbar, c=self.C, name="spark",
+            command=self.open_ai_chat, bg=self.C["topbar_bg"],
+            tooltip="问墨墨 · AI 助手")
+        self.ai_btn.pack(side="right", padx=(SP["none"], SP["md"]))
         # 番茄钟常驻状态（右侧）：不召唤桌宠也能在任何页面看到剩余时间，
         # 点击直达时间管理页
         self._pomo_label = tk.Label(topbar, text="", bg=self.C["topbar_bg"],
@@ -1224,6 +1231,25 @@ class App(tk.Tk):
             pass
 
     # ---------------- AI 对话 ----------------
+    def open_ai_chat(self):
+        """打开 AI 对话窗（顶栏星芒按钮）。
+
+        常驻按钮容易被连点，所以做成单例：已经开着就提到最前面，不叠窗口。
+        关掉之后再点能开新的——用 winfo_exists() 判，而不是靠一个永久的
+        「已打开」标记。
+        """
+        from gui.pages import AIChatDialog   # 延迟导入：启动时不加载对话框
+        win = getattr(self, "_ai_dialog", None)
+        try:
+            if win is not None and win.winfo_exists():
+                win.deiconify()
+                win.lift()
+                win.focus_force()
+                return
+        except tk.TclError:
+            pass
+        self._ai_dialog = AIChatDialog(self, self)
+
     def ask_momo(self, question, on_done=None, on_start=None):
         """主窗口级 AI 入口：子线程发请求，回调刷新 UI，不卡界面。
 

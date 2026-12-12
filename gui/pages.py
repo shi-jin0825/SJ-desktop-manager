@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.16"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.17"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -3239,9 +3239,24 @@ class SettingsPage(BasePage):
             self._note(state, warn=True)
 
         self._section("AI 助手")
-        cell = self._setting("墨墨")
-        ModernButton(cell, text="打开对话", command=self._open_ai_chat,
-                     c=c, icon="search", primary=True).pack(side="left")
+        # 对话入口已经挪到顶栏（每页都够得着），这里只交代「跑的是哪个模型、
+        # 现在能不能用」。同一件事不放两个「打开对话」按钮——并排两处入口，
+        # 用户会以为是两个不同功能。
+        from core.ai_client import DEFAULT_MODEL   # 只设置页需要，延迟导入
+        cell = self._setting("模型")
+        tk.Label(cell, text=f"智谱 · {DEFAULT_MODEL}", bg=c["app_bg"],
+                 fg=c["text"], font=font(FS["sm"], "bold")).pack(side="left")
+        cell = self._setting("对话入口")
+        tk.Label(cell, text="顶栏右上角 · 星芒按钮", bg=c["app_bg"],
+                 fg=c["text_3"], font=font(FS["sm"])).pack(side="left")
+        cell = self._setting("API Key")
+        key_ok = bool(os.environ.get("ZHIPU_API_KEY", "").strip())
+        tk.Label(cell, text="已配置" if key_ok else "未配置", bg=c["app_bg"],
+                 fg=c["accent"] if key_ok else c["warn"],
+                 font=font(FS["sm"], "bold")).pack(side="left")
+        if not key_ok:
+            self._note("设置环境变量 ZHIPU_API_KEY 后重启应用，墨墨才能回答。",
+                       warn=True)
 
         self._section("数据管理")
         cell = self._setting("配置文件")
@@ -3384,10 +3399,6 @@ class SettingsPage(BasePage):
                  font=font(FS["md"], "bold"), anchor="w").pack(
             fill="x", pady=(SP["xl"], SP["xs"]))
         hline(self.body, c["divider"], pady=(SP["none"], SP["sm"]))
-
-    def _open_ai_chat(self):
-        """打开 AI 助手对话窗口。"""
-        AIChatDialog(self.app, self.app)
 
     def _pomo_lock(self, locked):
         """跑着的时候把两个时长框置灰只读：本轮用的是开始那一刻的值。"""

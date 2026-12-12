@@ -331,5 +331,36 @@ class ScrollOwnershipTest(unittest.TestCase):
                           "%s 必须用 add=\"+\" 附加绑定" % handler)
 
 
+class AiEntryTest(unittest.TestCase):
+    """AI 入口只放一处：顶栏常驻按钮。设置页只交代模型与可用状态。
+
+    上一版入口埋在「设置 → AI 助手」，要滚一屏多才找得到；如果现在只在
+    顶栏加一颗按钮、把设置页那颗留着，同一件事就有了两个入口，用户会
+    以为是两个功能。用源码扫描锁住「只有一处」。
+    """
+
+    def test_spark_icon_registered(self):
+        from gui.navicons import ICONS
+        self.assertIn("spark", ICONS, "顶栏 AI 按钮的图标必须已注册")
+
+    def test_topbar_has_ai_button(self):
+        src = read("gui/app.py")
+        self.assertIn('name="spark"', src)
+        self.assertIn("command=self.open_ai_chat", src)
+
+    def test_settings_no_second_entry(self):
+        src = read("gui/pages.py")
+        self.assertNotIn('text="打开对话"', src,
+                         "设置页不该再有第二个「打开对话」按钮")
+        self.assertNotIn("_open_ai_chat", src)
+
+    def test_chat_window_is_singleton(self):
+        """连点顶栏按钮不能开出一叠窗口：靠 winfo_exists() 判，而不是标记位。"""
+        src = read("gui/app.py")
+        body = src.split("def open_ai_chat", 1)[1].split("def ask_momo", 1)[0]
+        self.assertIn("winfo_exists()", body)
+        self.assertIn("AIChatDialog(self, self)", body)
+
+
 if __name__ == "__main__":
     unittest.main()

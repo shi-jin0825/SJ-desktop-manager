@@ -184,6 +184,18 @@ def _moon(cv, s, color, w):
                   start=150, extent=139, style="arc", outline=color, width=w)
 
 
+def _spark(cv, s, color, w):
+    """星芒：AI 助手入口。
+
+    顶栏图标只有 18px，双星（✦✧）在这个尺寸下会糊成两块噪点，所以用
+    单颗四角星：四个尖角都到 24 网格边缘、凹点收到半径 0.42 处，轮廓
+    锐利，缩小后仍能一眼认出「这是 AI」，也不会和搜索的放大镜混淆。
+    """
+    _line(cv, [(12, 3), (14.7, 9.3), (21, 12), (14.7, 14.7),
+               (12, 21), (9.3, 14.7), (3, 12), (9.3, 9.3),
+               (12, 3)], s, color, w)
+
+
 ICONS = {
     "home": _home,
     "grid": _grid,
@@ -203,6 +215,7 @@ ICONS = {
     "play": _play,
     "sun": _sun,
     "moon": _moon,
+    "spark": _spark,
 }
 
 
