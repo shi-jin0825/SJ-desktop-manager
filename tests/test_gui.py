@@ -807,6 +807,160 @@ class PomoToolbarStateTest(unittest.TestCase):
 
 
 @require_tk
+class SettingsPomoRowTest(unittest.TestCase):
+    """设置页番茄钟那一行：启停只就地改控件，不重建整页、不挤动别人。
+
+    回归：`_toggle_pomodoro` 收尾原来是 `_show_page("settings", force=True)`
+    —— 设置页高 1600 多像素、靠 Canvas 滚动，整页 destroy 再建会把滚动位置
+    和焦点一起丢，观感是页面先塌一下再撑回来（v1.18.11 桌宠那次同款）；
+    而且按钮被重建后原来的引用全成了幽灵控件。
+    """
+
+    def setUp(self):
+        import tempfile
+        from core.config import ConfigManager
+        from gui.app import App
+        from gui.pages import SettingsPage
+        from gui.theme import get_theme
+
+        self.tmp = tempfile.mkdtemp()
+        cfg = ConfigManager(os.path.join(self.tmp, "config.json"))
+        app = App.__new__(App)
+        tk.Tk.__init__(app)
+        app.geometry("1024x760+40+40")
+        app.config_mgr = cfg
+        app.cfg = cfg
+        app.query = ""
+        app._pages = {}
+        app.current_key = "settings"
+        app.current_page = None
+        app.theme_name = "light"
+        app.C = get_theme("light")
+        app.pomodoro = None
+        app.update_topbar = lambda *a, **k: None
+        app.hk = type("Hotkey", (), {"error": ""})()      # 设置页要看热键注册状态
+        content = tk.Frame(app, bg=app.C["app_bg"])
+        content.pack(fill="both", expand=True)
+        app.content = content
+        app.deiconify()
+        self.app = app
+        self.cfg = cfg
+        self.page = SettingsPage(content, app)
+        self.page.pack(fill="both", expand=True)
+        app._pages["settings"] = self.page
+        # 真启停要落盘 + 起计时心跳，这里只关心 UI，换掉副作用
+        app.set_pomo_minutes = lambda *a, **k: None
+        app.start_pomodoro = self._fake_start
+        app.stop_pomodoro = self._fake_stop
+        for _ in range(3):
+            app.update()
+
+    def _fake_start(self, minutes=None, rest=None):
+        self.app.pomodoro = {"phase": "focus", "paused": False,
+                             "minutes": int(minutes or self.app.pomo_minutes),
+                             "break": int(rest or self.app.pomo_break)}
+
+    def _fake_stop(self):
+        self.app.pomodoro = None
+
+    def tearDown(self):
+        for w in (getattr(self, "page", None), getattr(self, "app", None)):
+            try:
+                if w is not None:
+                    w.destroy()
+            except tk.TclError:
+                pass
+
+    def _paths(self, w=None, acc=None):
+        w = self.page if w is None else w
+        acc = [] if acc is None else acc
+        for ch in w.winfo_children():
+            acc.append(str(ch))
+            self._paths(ch, acc)
+        return acc
+
+    def _state(self):
+        p = self.page
+        return dict(set=set(self._paths()), x=p._pomo_btn.winfo_rootx(),
+                    y=p._pomo_btn.winfo_rooty(),
+                    reqh=p.body.winfo_reqheight(),
+                    text=p._pomo_btn.text, primary=p._pomo_btn.primary,
+                    spin=p.spin_pomo.cget("state"),
+                    focus=int(p.spin_pomo.cget("takefocus") or 0),
+                    var=(p.var_pomo.get(), p.var_pomo_break.get()))
+
+    def test_toggle_does_not_rebuild_or_shift(self):
+        before = self._state()
+        self.page._pomo_btn.command()
+        self.app.update()
+        running = self._state()
+        self.assertEqual(running["set"], before["set"],
+                         "启停番茄钟不该重建设置页")
+        self.assertEqual((running["x"] - before["x"], running["y"] - before["y"]),
+                         (0, 0), "按钮不该在点完就滑走（要重新瞄一次才点得到）")
+        self.assertEqual(running["reqh"], before["reqh"], "整页高度被挤动了")
+        self.assertEqual(running["text"], "结束番茄钟")
+        self.assertFalse(running["primary"], "已经在跑，按钮不该还是强调色")
+        self.assertEqual(running["spin"], "disabled", "跑着时时长框该置灰只读")
+        self.assertEqual(running["focus"], 0, "置灰的数字框不该被 Tab 停住")
+
+        self.page._pomo_btn.command()
+        self.app.update()
+        after = self._state()
+        self.assertEqual(after["set"], before["set"])
+        self.assertEqual((after["x"], after["y"]), (before["x"], before["y"]))
+        self.assertEqual(after["text"], "开始番茄钟")
+        self.assertTrue(after["primary"])
+        self.assertEqual(after["spin"], "normal")
+        self.assertEqual(after["focus"], 1)
+
+    def test_running_shows_this_sessions_durations(self):
+        """本轮可能是在别处（时间管理页的时长框）开的，数字要显示真正在跑的。"""
+        self.cfg.set_setting("pomodoro_minutes", 25)
+        self.cfg.set_setting("pomodoro_break", 5)
+        self.app.pomodoro = {"phase": "focus", "paused": False,
+                             "minutes": 40, "break": 8}
+        self.page.sync_pomo()
+        self.assertEqual(self._state()["var"], (40, 8))
+
+    def test_stop_returns_to_default_durations(self):
+        self.app.pomodoro = {"phase": "focus", "paused": False,
+                             "minutes": 40, "break": 8}
+        self.page.sync_pomo()
+        self.cfg.set_setting("pomodoro_minutes", 30)
+        self.cfg.set_setting("pomodoro_break", 10)
+        self.app.pomodoro = None
+        self.page.sync_pomo()
+        self.assertEqual(self._state()["var"], (30, 10),
+                         "结束后该回到「下次开始用什么时长」")
+
+    def test_build_while_running_picks_up_session(self):
+        """番茄钟已经在跑时打开这一页：按钮、时长、只读态一次就位。"""
+        from gui.pages import SettingsPage
+        self.cfg.set_setting("pomodoro_minutes", 25)
+        self.cfg.set_setting("pomodoro_break", 5)
+        self.app.pomodoro = {"phase": "focus", "paused": False,
+                             "minutes": 40, "break": 8}
+        self.page.destroy()
+        self.page = SettingsPage(self.app.content, self.app)
+        self.page.pack(fill="both", expand=True)
+        self.app.update()
+        st = self._state()
+        self.assertEqual(st["text"], "结束番茄钟")
+        self.assertFalse(st["primary"])
+        self.assertEqual(st["var"], (40, 8), "该显示这一轮真正在跑的值")
+        self.assertEqual(st["spin"], "disabled")
+
+    def test_on_show_keeps_uncommitted_edit(self):
+        """还没开始就切页回来，用户刚输入的时长不能被抹掉。"""
+        self.page.var_pomo.set(33)
+        self.page.var_pomo_break.set(9)
+        self.page.on_show()
+        self.assertEqual((self.page.var_pomo.get(),
+                          self.page.var_pomo_break.get()), (33, 9))
+
+
+@require_tk
 class WheelRoutingTest(unittest.TestCase):
     """滚轮全局入口只能有一个。
 

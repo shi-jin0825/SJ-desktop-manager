@@ -1089,6 +1089,9 @@ class App(tk.Tk):
         self._pomo_stop_tick()
         self._update_pomo_label()
         self._pet_pomodoro_end("stop")
+        # 结束可能来自桌宠气泡 / 设置页 / 时间管理页，三处的按钮都该跟着
+        # 回到「没在跑」；这里统一广播一次，页面各自就地改，不再重建。
+        self.refresh_pomodoro_ui()
 
     # ---- 计时心跳与阶段切换 ----
     def _pomo_start_tick(self):
@@ -1279,18 +1282,20 @@ class App(tk.Tk):
     def refresh_pomodoro_ui(self):
         """番茄钟状态变化后，刷新可能正在显示的页面（时间管理 / 设置）。
 
-        页面现在会被缓存，_show_page 不带 force 只是把旧实例重新 pack 出来，
-        按钮文字不会重算。时间管理页只牵涉那三颗按钮，就地改即可——整页
-        destroy 再建会把滚动位置和焦点一起丢掉（v1.18.11 修过同一类问题）。
-        设置页那行还牵涉两个数字框的显隐，暂时仍走重建。
+        两个页面都只就地改控件：整页 destroy 再建会把滚动位置和焦点一起
+        丢掉（v1.18.11 修过同一类问题）。设置页那行也只是多了一处「时长框
+        置灰只读」，同样不需要重建。
         """
-        if self.current_key == "countdowns":
-            page = (getattr(self, "_pages", None) or {}).get("countdowns")
-            if page is not None:
-                page._sync_pomo_buttons()
-                return
-        if self.current_key == "settings":
-            self._show_page("settings", force=True)
+        key = self.current_key
+        if key not in ("countdowns", "settings"):
+            return
+        page = (getattr(self, "_pages", None) or {}).get(key)
+        if page is None:
+            return
+        sync = getattr(page, "_sync_pomo_buttons" if key == "countdowns"
+                       else "sync_pomo", None)
+        if sync is not None:
+            sync()
 
     # ---------------- 事件 ----------------
     def _on_f5(self, event=None):

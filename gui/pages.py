@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.14"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.15"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -3155,36 +3155,52 @@ class SettingsPage(BasePage):
 
         cell = self._setting("番茄钟")
         running = bool(self.app.pomodoro)
-        pomo_text = "结束番茄钟" if running else "开始番茄钟"
         spin_kw = dict(font=font(FS["sm"]), width=4, justify="center",
                        relief="flat", bd=0, bg=c["panel_bg"], fg=c["text"],
                        buttonbackground=c["panel_bg"],
                        insertbackground=c["text"],
                        highlightthickness=1,
                        highlightbackground=c["divider"],
-                       highlightcolor=c["accent"])
+                       highlightcolor=c["accent"],
+                       # 跑着时置灰只读。不指定的话 Windows 会把禁用态
+                       # 换成系统白底，深色主题里像贴了块白纸
+                       disabledbackground=c["panel_bg"],
+                       disabledforeground=c["text_3"])
         self.var_pomo = tk.IntVar(value=self.app.pomo_minutes)
         self.var_pomo_break = tk.IntVar(value=self.app.pomo_break)
         unit_kw = dict(bg=c["app_bg"], fg=c["text_3"], font=font(FS["sm"]))
-        if not running:
-            tk.Label(cell, text="专注", **unit_kw).pack(
-                side="left", padx=(SP["none"], SP["xs"]))
-            self.spin_pomo = tk.Spinbox(cell, from_=self.app.POMO_MIN,
-                                        to=self.app.POMO_MAX,
-                                        textvariable=self.var_pomo, **spin_kw)
-            self.spin_pomo.pack(side="left")
-            tk.Label(cell, text="分钟", **unit_kw).pack(
-                side="left", padx=(SP["xs"], SP["lg"]))
-            tk.Label(cell, text="休息", **unit_kw).pack(
-                side="left", padx=(SP["none"], SP["xs"]))
-            self.spin_pomo_break = tk.Spinbox(
-                cell, from_=self.app.POMO_MIN, to=self.app.POMO_MAX,
-                textvariable=self.var_pomo_break, **spin_kw)
-            self.spin_pomo_break.pack(side="left")
-            tk.Label(cell, text="分钟", **unit_kw).pack(
-                side="left", padx=(SP["xs"], SP["lg"]))
-        ModernButton(cell, text=pomo_text, command=self._toggle_pomodoro,
-                     c=c, icon="clock", primary=not running).pack(side="left")
+        # 两个时长框连同「专注 / 分钟 / 休息 / 分钟」这些标签装在一个容器
+        # 里，跑着的时候整块置灰（不是收起来）：本轮用的是开始那一刻的值，
+        # 现在改它没用，但把数字留在原地既能看见这轮多长，也免得按钮被人
+        # 点完就往左滑走一大截、要重新瞄一次才点得到。
+        self._pomo_spins = tk.Frame(cell, bg=c["app_bg"])
+        tk.Label(self._pomo_spins, text="专注", **unit_kw).pack(
+            side="left", padx=(SP["none"], SP["xs"]))
+        self.spin_pomo = tk.Spinbox(self._pomo_spins,
+                                    from_=self.app.POMO_MIN,
+                                    to=self.app.POMO_MAX,
+                                    textvariable=self.var_pomo, **spin_kw)
+        self.spin_pomo.pack(side="left")
+        tk.Label(self._pomo_spins, text="分钟", **unit_kw).pack(
+            side="left", padx=(SP["xs"], SP["lg"]))
+        tk.Label(self._pomo_spins, text="休息", **unit_kw).pack(
+            side="left", padx=(SP["none"], SP["xs"]))
+        self.spin_pomo_break = tk.Spinbox(
+            self._pomo_spins, from_=self.app.POMO_MIN,
+            to=self.app.POMO_MAX,
+            textvariable=self.var_pomo_break, **spin_kw)
+        self.spin_pomo_break.pack(side="left")
+        tk.Label(self._pomo_spins, text="分钟", **unit_kw).pack(
+            side="left", padx=(SP["xs"], SP["lg"]))
+        self._pomo_spins.pack(side="left")
+        self._pomo_btn = ModernButton(
+            cell, text="结束番茄钟" if running else "开始番茄钟",
+            command=self._toggle_pomodoro, c=c, icon="clock",
+            primary=not running)
+        self._pomo_btn.pack(side="left")
+        self._pomo_was_running = running
+        if running:                       # 打开页面时番茄钟已经在跑：状态对齐一次
+            self.sync_pomo()
 
         cell = self._setting("联动")
         self._monitor_var = tk.BooleanVar(
@@ -3253,6 +3269,9 @@ class SettingsPage(BasePage):
         """切回本页时刷新标题条的状态：构造期的写入会被「换页清空」吃掉。"""
         self.app.update_topbar(f"主题 · {THEME_NAMES[self.app.theme_name]}",
                                source=self)
+        # 番茄钟可能在本页不可见的时候被启停（时间管理页、桌宠气泡），
+        # 页面是缓存的，回来时按当前状态对一次
+        self.sync_pomo()
 
     # ---- 设置行 ----
     # 以前每一项都是「小标题 / 一排控件 / 一段小字说明」三件套，说明越写
@@ -3370,6 +3389,45 @@ class SettingsPage(BasePage):
         """打开 AI 助手对话窗口。"""
         AIChatDialog(self.app, self.app)
 
+    def _pomo_lock(self, locked):
+        """跑着的时候把两个时长框置灰只读：本轮用的是开始那一刻的值。"""
+        state = "disabled" if locked else "normal"
+        for sp in (self.spin_pomo, self.spin_pomo_break):
+            sp.config(state=state, takefocus=0 if locked else 1)
+
+    def sync_pomo(self):
+        """番茄钟状态就地同步：按钮文案 / 强调色 / 时长框是否可改。
+
+        设置页高 1600 多像素、靠 Canvas 滚动，以前启停番茄钟走
+        `_show_page(force=True)` 整页重建，滚动位置和焦点一起丢，观感是
+        页面先塌一下再撑回来。这里只动「番茄钟」那一行，且只改控件状态、
+        不改尺寸——按钮和数字框都留在原地。
+        """
+        try:
+            if not self._pomo_btn.winfo_exists():
+                return
+        except (AttributeError, tk.TclError):
+            return
+        pomo = self.app.pomodoro
+        running = bool(pomo)
+        self._pomo_btn.set_text("结束番茄钟" if running else "开始番茄钟")
+        self._pomo_btn.set_primary(not running)
+        try:
+            if running:
+                # 这一轮可能是从别处（时间管理页的时长对话框）开的，
+                # 数字要显示这一轮真正在跑的值
+                self.var_pomo.set(int(pomo.get("minutes", self.app.pomo_minutes)))
+                self.var_pomo_break.set(int(pomo.get("break", self.app.pomo_break)))
+            elif getattr(self, "_pomo_was_running", False):
+                # 刚结束：回到「下次开始用什么时长」的默认值，不动用户
+                # 正在输入、还没开始的编辑
+                self.var_pomo.set(self.app.pomo_minutes)
+                self.var_pomo_break.set(self.app.pomo_break)
+            self._pomo_lock(running)
+            self._pomo_was_running = running
+        except tk.TclError:
+            return
+
     def _toggle_pomodoro(self):
         if self.app.pomodoro:
             self.app.stop_pomodoro()
@@ -3382,7 +3440,7 @@ class SettingsPage(BasePage):
                 mins, rest = self.app.pomo_minutes, self.app.pomo_break
             self.app.set_pomo_minutes(mins, rest)
             self.app.start_pomodoro(mins, rest)
-        self.app._show_page("settings", force=True)   # 重建页面以更新按钮文字
+        self.sync_pomo()
 
     def _pick_hotkey(self):
         """弹出捕获框：按下组合键即可自定义全局热键。"""
