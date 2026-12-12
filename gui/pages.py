@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.13"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.14"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -326,7 +326,8 @@ class BasePage(tk.Frame):
         sc.pack(fill="both", expand=True)
         return sc
 
-    def _toolbar(self, buttons, primary=None, weak=None):
+    def _toolbar(self, buttons, primary=None, weak=None, holder=None,
+                 on_built=None):
         """页面顶部的一条胶囊按钮（(文字, 命令) 或 (图标, 文字, 命令)）。
 
         分三级，靠视觉重量而不是位置来区分：
@@ -336,7 +337,11 @@ class BasePage(tk.Frame):
             weak     无填充纯文字   —— 刷新这类随时可做、不该抢视线的动作
 
         primary / weak 都接受单个字符串或字符串序列：一页有多个主操作时
-        （首页的「新建分类」与「桌面宠物」），两者都该拿满视觉权重。
+        两者都该拿满视觉权重；但同屏两个强调色胶囊会互相抵消（首页曾经
+        「新建分类」和「桌面宠物」并排都是 accent，看不出哪个是主线）。
+
+        holder 传入一个 dict 时，每次重排（按钮会被销毁重建）后按原始下标
+        写入当前这批按钮的引用，供页面在状态变化时就地改文案 / 启用态。
         """
         def _as_set(v):
             if not v:
@@ -356,10 +361,10 @@ class BasePage(tk.Frame):
                 icon = None
             items.append((icon, text, cmd,
                           text in primaries, text in weaks))
-        self._button_row(host, items)
+        self._button_row(host, items, holder=holder, on_built=on_built)
         return host
 
-    def _button_row(self, parent, items):
+    def _button_row(self, parent, items, holder=None, on_built=None):
         """一排会自动换行的按钮：(图标, 文字, 命令, 是否主操作[, 是否弱操作])。
 
         以前固定一行 pack 到底，窗口缩小时右边的按钮直接被挤出可视区；
@@ -407,9 +412,24 @@ class BasePage(tk.Frame):
                 rows = plan_button_rows([b.W for b in btns], gap, w)
                 for row, idxs in enumerate(rows):
                     for col, i in enumerate(idxs):
+                        # 弱操作（无底色纯文字）前面多让一格：紧挨着胶囊时
+                        # 它读起来像少画了底的那个按钮，不是一个独立动作。
+                        # 行首不加，否则整行会比别处多缩进一点。
+                        left = SP["lg"] if (btns[i].ghost and col) else SP["none"]
                         btns[i].grid(row=row, column=col,
-                                     padx=(SP["none"], gap),
+                                     padx=(left, gap),
                                      pady=(SP["none"], SP["sm"]), sticky="w")
+                if holder is not None:
+                    # 重排会销毁重建按钮，引用必须每次刷新；按原始下标存，
+                    # 页面用「第几个」定位语义按钮（见 CountdownsPage）。
+                    holder.clear()
+                    for i, b in enumerate(btns):
+                        holder[i] = b
+                if on_built is not None:
+                    # 按钮刚建出来就回调一次：让页面把「禁用 / 强调」这类
+                    # 状态直接画上去，不必自己排队等 after（页面销毁后
+                    # 悬空的 after 回调会打印 invalid command name）。
+                    on_built()
             except tk.TclError:
                 return
 
@@ -478,15 +498,19 @@ class DesktopPage(BasePage):
     def _build(self):
         c = self.C
         self._toolbar([
-            # 顺序即层级：两个主操作在前，常用但不高频的居中，刷新退到最后
-            # 且去掉填充——它随时可做（F5 也行），不该和「新建分类」抢视线
+            # 顺序即层级：唯一的主操作在前，常用但不高频的居中，刷新退到最后
+            # 且去掉填充——它随时可做（F5 也行），不该和「新建分类」抢视线。
+            #
+            # 强调色只给一个：之前「桌面宠物」也是 primary，两个紫色胶囊并排
+            # 互相抵消，看不出这一页的主线是整理（新建分类）。桌面宠物是可选
+            # 装饰，和「管理分类 / 打开桌面」一样是普通动作。
             ("folder", "新建分类", self._add_category),
             ("pet", "桌面宠物" if not self.app.pet_active() else "收起宠物",
              self._pet_cmd),
             ("grid", "管理分类", self._manage_categories),
             ("monitor", "打开桌面", self._open_desktop),
             ("refresh", "刷新 (F5)", self.refresh),
-        ], primary=("新建分类", "桌面宠物", "收起宠物"), weak="刷新 (F5)")
+        ], primary="新建分类", weak="刷新 (F5)")
         # 批量操作条：有选中时才显形（占位框常驻，保证 pack 顺序稳定）
         self.sel_host = tk.Frame(self, bg=c["app_bg"])
         self.sel_host.pack(fill="x", padx=SP["lg"], after=self.winfo_children()[0])
@@ -2582,18 +2606,70 @@ class CountdownPage(BasePage):
         super().__init__(master, app)
 
     def _build(self):
-        paused = bool(self.app.pomodoro and self.app.pomodoro.get("paused"))
-        pause_text = "继续番茄钟" if paused else "暂停番茄钟"
+        # 番茄钟三颗按钮的状态要随后台启停实时翻转，所以留住引用。
+        # 下标对应 _toolbar 里 buttons 的顺序（0 新建计划 / 1 新建倒计时 /
+        # 2 开始 / 3 暂停 / 4 结束 / 5 刷新）。
+        self._toolbar_btns = {}
         self._toolbar([("calendar", "新建计划", self._add_plan),
                        ("clock", "新建倒计时", self._add),
-                       ("grid", "开始番茄钟", self._start_pomo),
-                       ("pause" if not paused else "play", pause_text,
-                        self._pause_pomo),
+                       ("play", "开始番茄钟", self._start_pomo),
+                       ("pause", "暂停番茄钟", self._pause_pomo),
                        ("close", "结束番茄钟", self._stop_pomo),
-                       ("refresh", "刷新", self.refresh)])
+                       ("refresh", "刷新", self.refresh)],
+                      holder=self._toolbar_btns,
+                      on_built=self._sync_pomo_buttons)
         self.body = self._scroll_body().body
         self.refresh()
         self._job = self.after(self.REFRESH_MS, self._auto)
+
+    _IDX_START, _IDX_PAUSE, _IDX_STOP = 2, 3, 4
+
+    def _sync_pomo_buttons(self):
+        """把番茄钟三颗按钮改成「当前能做什么」的样子。
+
+        之前三颗按钮一律同权重、一律可点：没有番茄钟在跑时点「暂停」只会
+        弹一句「当前没有正在进行的番茄钟」。状态是已知的，就不该让用户
+        先点错一次才知道。规则：
+
+            没在跑    开始=强调可点；暂停 / 结束 置灰禁用
+            跑着      开始置灰；暂停、结束可点，都不强调
+            已暂停    继续=强调可点；开始置灰；结束可点
+
+        强调色只给「开始 / 继续」：那是唯一推进状态的动作。跑着的时候
+        暂停和结束都是干预，没有哪一个是必须先做的，两个都不抢色。
+
+        「开始」在跑着的时候置灰，是因为它点开的是时长设置框，确认后会
+        直接重启一轮——把已经专注的时间丢掉，不该是一个随手可点的动作。
+        """
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        btns = getattr(self, "_toolbar_btns", None) or {}
+        idxs = (self._IDX_START, self._IDX_PAUSE, self._IDX_STOP)
+        if any(i not in btns for i in idxs):
+            # 按钮要等 grid 量到宽度才建出来（见 _button_row），此时还没有
+            # 可改的东西；建好那一刻 _button_row 会回调回来再走一遍。
+            return
+        pomo = self.app.pomodoro
+        running = bool(pomo)
+        paused = running and bool(pomo.get("paused"))
+        try:
+            start, pause, stop = (btns[i] for i in idxs)
+            for b in (start, pause, stop):
+                if not b.winfo_exists():
+                    return
+            start.set_enabled(not running)
+            start.set_primary(not running)
+            pause.set_text("继续番茄钟" if paused else "暂停番茄钟",
+                           icon="play" if paused else "pause")
+            pause.set_enabled(running)
+            pause.set_primary(paused)
+            stop.set_enabled(running)
+        except tk.TclError:
+            # 换主题 / 重排时空隙里按钮已被销毁，丢掉这一轮即可
+            return
 
     def _start_pomo(self):
         """弹出时长设置（滚轴选分钟），确认后开启番茄钟。"""
@@ -2668,6 +2744,9 @@ class CountdownPage(BasePage):
         # 同一个词并排出现两次，看着像标题没加载出来
         self.app.update_topbar(" · ".join(parts) if parts else "还没有计划或倒数日",
                                source=self)
+        # 刷新顺带校准按钮：番茄钟可能在别处（顶栏 / 设置页 / 桌宠）被启停，
+        # 本页的 60s 自动刷新和 on_show 都会走到这里
+        self._sync_pomo_buttons()
 
     # ---- 日程计划 ----
     def _section_title(self, text):

@@ -435,7 +435,9 @@ class App(tk.Tk):
         self.page_title = tk.Label(topbar, text="", bg=self.C["topbar_bg"],
                                    fg=self.C["text"],
                                    font=font(FS["title"], "bold"))
-        self.page_title.pack(side="left", padx=SP["xl"])
+        # 和页面内容的左边距取同一档（SP["lg"] = _toolbar / 滚动区用的值）。
+        # 标题原先用 xl，比下面的按钮多缩进一格，五个页面都歪在一条线上。
+        self.page_title.pack(side="left", padx=SP["lg"])
         self.page_sub = tk.Label(topbar, text="", bg=self.C["topbar_bg"],
                                  fg=self.C["sidebar_muted"],
                                  font=font(FS["xs"]))
@@ -1275,13 +1277,20 @@ class App(tk.Tk):
             pass
 
     def refresh_pomodoro_ui(self):
-        """番茄钟状态变化后，刷新可能正在显示的页面（倒计时 / 设置）。
+        """番茄钟状态变化后，刷新可能正在显示的页面（时间管理 / 设置）。
 
         页面现在会被缓存，_show_page 不带 force 只是把旧实例重新 pack 出来，
-        按钮文字不会重算 —— 这里必须强制重建。
+        按钮文字不会重算。时间管理页只牵涉那三颗按钮，就地改即可——整页
+        destroy 再建会把滚动位置和焦点一起丢掉（v1.18.11 修过同一类问题）。
+        设置页那行还牵涉两个数字框的显隐，暂时仍走重建。
         """
-        if self.current_key in ("countdowns", "settings"):
-            self._show_page(self.current_key, force=True)
+        if self.current_key == "countdowns":
+            page = (getattr(self, "_pages", None) or {}).get("countdowns")
+            if page is not None:
+                page._sync_pomo_buttons()
+                return
+        if self.current_key == "settings":
+            self._show_page("settings", force=True)
 
     # ---------------- 事件 ----------------
     def _on_f5(self, event=None):

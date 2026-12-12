@@ -682,6 +682,129 @@ class ToolbarRelayoutTest(unittest.TestCase):
             holder.destroy()
             root.withdraw()
 
+    def test_holder_is_refilled_and_on_built_fires(self):
+        """状态按钮靠 holder 定位：每次重排都要换成当前这批按钮的引用。
+
+        番茄钟三颗按钮要就地改文案 / 禁用态，如果 holder 拿的还是上一批
+        已被销毁的按钮，改到的是幽灵控件（set_text 在死 widget 上抛
+        TclError，或者更糟：什么都不报，界面就是不动）。
+        """
+        from gui.pages import BasePage
+        from gui.theme import get_theme
+        root = _root()
+        root.deiconify()
+        frame = tk.Frame(root)
+        frame.pack(fill="x")
+        refs, calls = {}, []
+        stub = type("Stub", (), {"C": get_theme("light"),
+                                 "_button_row": BasePage._button_row})()
+        grid = stub._button_row(frame, self.ITEMS, holder=refs,
+                                on_built=lambda: calls.append(len(refs)))
+        try:
+            root.update()
+            self.assertEqual(sorted(refs), [0, 1], "holder 没按原始下标填满")
+            self.assertEqual([b.text for b in refs.values()],
+                             ["刷新", "打开桌面"], "holder 里的按钮顺序错了")
+            self.assertTrue(calls, "按钮建好那一刻要回调，页面才能立刻上状态")
+            self.assertEqual(calls[-1], 2)
+        finally:
+            grid.destroy()
+            frame.destroy()
+            root.withdraw()
+
+
+@require_tk
+class PomoToolbarStateTest(unittest.TestCase):
+    """时间管理页：番茄钟三颗按钮必须长成「当前能做什么」的样子。
+
+    回归：三颗按钮原来一律同权重、一律可点，没有番茄钟在跑时点「暂停」
+    只会弹一句「当前没有正在进行的番茄钟」——状态明明已知，却要用户先
+    点错一次才知道。另外「开始」在跑着的时候必须禁掉：它确认后会重启
+    一轮，把已经专注的时间丢掉。
+    """
+
+    def setUp(self):
+        import tempfile
+        from core.config import ConfigManager
+        from gui.app import App
+        from gui.theme import get_theme
+        from gui.pages import CountdownPage
+
+        self.tmp = tempfile.mkdtemp()
+        self.cfg = ConfigManager(os.path.join(self.tmp, "config.json"))
+        app = App.__new__(App)
+        tk.Tk.__init__(app)
+        app.geometry("1200x800+40+40")
+        app.config_mgr = self.cfg
+        app.cfg = self.cfg
+        app.query = ""
+        app._pages = {}
+        app.current_key = "countdowns"
+        app.current_page = None
+        app.theme_name = "light"
+        app.C = get_theme("light")
+        app.pomodoro = None
+        app.update_topbar = lambda *a, **k: None
+        content = tk.Frame(app, bg=app.C["app_bg"])
+        content.pack(fill="both", expand=True)
+        app.content = content
+        app.deiconify()
+        self.app = app
+        self.page = CountdownPage(content, app)
+        self.page.pack(fill="both", expand=True)
+        for _ in range(3):          # 按钮要等 grid 量到宽度才建出来
+            app.update()
+
+    def tearDown(self):
+        for w in (getattr(self, "page", None), getattr(self, "app", None)):
+            try:
+                if w is not None:
+                    w.destroy()
+            except tk.TclError:
+                pass
+
+    def _btns(self):
+        t = self.page._toolbar_btns
+        self.assertIn(self.page._IDX_START, t, "工具栏按钮没建出来")
+        return (t[self.page._IDX_START], t[self.page._IDX_PAUSE],
+                t[self.page._IDX_STOP])
+
+    def test_idle_disables_pause_and_stop(self):
+        start, pause, stop = self._btns()
+        self.assertTrue(start._enabled and start.primary, "开始该是唯一可点的强调操作")
+        self.assertFalse(pause._enabled, "没在跑时「暂停」不该可点")
+        self.assertFalse(stop._enabled, "没在跑时「结束」不该可点")
+        self.assertEqual(int(pause.cget("takefocus") or 0), 0,
+                         "禁用的按钮不该被 Tab 停住")
+
+    def test_running_drops_primary_from_start(self):
+        self.app.pomodoro = {"phase": "focus", "paused": False}
+        self.page._sync_pomo_buttons()
+        start, pause, stop = self._btns()
+        self.assertFalse(start._enabled, "跑着的时候「开始」会重启一轮，必须禁掉")
+        self.assertFalse(start.primary, "强调色不该留在已经禁用的按钮上")
+        self.assertTrue(pause._enabled and stop._enabled)
+        self.assertEqual(pause.text, "暂停番茄钟")
+
+    def test_paused_switches_to_resume_with_play_icon(self):
+        self.app.pomodoro = {"phase": "focus", "paused": True}
+        self.page._sync_pomo_buttons()
+        _, pause, _ = self._btns()
+        self.assertEqual(pause.text, "继续番茄钟")
+        self.assertEqual(pause.icon, "play", "写着「继续」却画着暂停符，状态对不上")
+        self.assertTrue(pause.primary and pause._enabled)
+
+    def test_stop_returns_to_idle_layout(self):
+        self.app.pomodoro = {"phase": "focus", "paused": False}
+        self.page._sync_pomo_buttons()
+        self.app.pomodoro = None
+        self.page._sync_pomo_buttons()
+        start, pause, stop = self._btns()
+        self.assertTrue(start._enabled and start.primary)
+        self.assertFalse(pause._enabled or stop._enabled)
+        self.assertEqual(pause.text, "暂停番茄钟")
+        self.assertEqual(pause.icon, "pause")
+
 
 @require_tk
 class WheelRoutingTest(unittest.TestCase):

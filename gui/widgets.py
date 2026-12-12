@@ -384,8 +384,15 @@ class ModernButton(tk.Canvas):
         except tk.TclError:
             pass
 
-    def set_text(self, text: str):
+    def set_text(self, text: str, icon=None):
+        """就地改文案（可选同时换图标），宽度跟着文字重算。
+
+        番茄钟那颗按钮要在「暂停 / 继续」之间翻转：只改文字不改图标的话，
+        写着「继续」却画着暂停符号，状态还是对不上。
+        """
         self.text = text
+        if icon is not None:
+            self.icon = icon if icon in ICONS else None
         f = tkfont.Font(font=self.font)
         icon_w = (self.icon_size + self.ICON_GAP) if self.icon else 0
         self.W = int(self.padx * 2 + icon_w + (f.measure(text) if text else 0))
@@ -1328,6 +1335,24 @@ def stat_bar(parent, ratio, c: dict, width=220, height=BAR_H, side="left",
     cv._bar_draw = paint
     cv._bar_tick = on_progress
     cv._bar_ms = anim_ms
+
+    def drop_job(event=None):
+        """画布销毁时把自己的定时器收掉。
+
+        Tk 的 after 是解释器级的，控件销毁不会自动取消排队的回调；命令随
+        控件一起被删，那一帧执行时就是一行 "invalid command name"。页面
+        切走会走 cancel_bar_animations，但「动画中途整页 destroy」这条路径
+        没人取消，测试里就会刷出几行这类噪音。
+        """
+        job = getattr(cv, "_bar_job", None)
+        if job is not None:
+            try:
+                cv.after_cancel(job)
+            except tk.TclError:
+                pass
+            cv._bar_job = None
+
+    cv.bind("<Destroy>", drop_job, add="+")
 
     def paint_full(w=None):
         paint(r, int(w or cv.winfo_width() or width))
