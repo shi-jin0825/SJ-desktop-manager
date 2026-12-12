@@ -990,17 +990,53 @@ class App(tk.Tk):
     def pet_active(self) -> bool:
         return getattr(self, "_pet", None) is not None
 
-    def _toggle_pet(self):
-        """召唤 / 收起桌面上独立悬浮的墨墨（召唤状态持久化到 config）。"""
+    def show_pet(self) -> bool:
+        """召唤桌面上的墨墨；已经在了就返回 False（幂等）。
+
+        幂等是刻意的：AI 工具只提供「打开 / 收起」两个独立动作，没有 toggle。
+        若把它做成开关，「打开桌宠」这句话在桌宠已开时会**把它关掉** ——
+        同一句话两种结果，用户会直接认为它听错了。
+        """
         if self.pet_active():
-            try:
-                self._pet.on_close()
-            except Exception:
-                pass
-            return
+            return False
         from gui.pet import DesktopPet
         self._pet = DesktopPet(self)
         self.config_mgr.set_setting("pet_visible", True)
+        self._sync_pet_button()      # 设置页正开着时，按钮要变「收起宠物」
+        return True
+
+    def hide_pet(self) -> bool:
+        """收起桌宠；本来就没召唤返回 False（幂等）。"""
+        if not self.pet_active():
+            return False
+        try:
+            self._pet.on_close()     # 内部回调 _on_pet_closed 会把 _pet 置 None
+        except Exception:
+            pass
+        return True
+
+    def _toggle_pet(self):
+        """召唤 / 收起切换（设置页与托盘开关用它，保持原有开关语义）。"""
+        if self.pet_active():
+            self.hide_pet()
+        else:
+            self.show_pet()
+
+    def _sync_pet_button(self):
+        """就地刷新设置页那颗桌宠按钮（不重建整页，避免页面抽动）。
+
+        召唤和收起都要刷：AI 也能开关桌宠，如果只在收起时同步，用户停在设置页
+        让墨墨「叫出桌宠」，按钮还写着「召唤宠物」，状态就是错的。
+        """
+        if self.current_key != "settings":
+            return
+        page = getattr(self, "_pages", {}).get("settings")
+        sync = getattr(page, "sync_pet", None)
+        if sync is not None:
+            try:
+                sync()
+            except tk.TclError:
+                pass
 
     def _on_pet_closed(self):
         """桌宠被收起时的回调：同步设置页按钮状态。"""
@@ -1009,15 +1045,7 @@ class App(tk.Tk):
         # 下次启动墨墨还在（_quit 会先置 _quitting）
         if not getattr(self, "_quitting", False):
             self.config_mgr.set_setting("pet_visible", False)
-        if self.current_key == "settings":
-            # 只同步那颗按钮：整页重建会塌一下再撑回来，观感就是页面抽动
-            page = getattr(self, "_pages", {}).get("settings")
-            sync = getattr(page, "sync_pet", None)
-            if sync is not None:
-                try:
-                    sync()
-                except tk.TclError:
-                    pass
+        self._sync_pet_button()
 
     # ---------------- 番茄钟 ----------------
     POMO_MIN, POMO_MAX = 1, 600        # 允许自定义的范围（分钟）
@@ -1368,6 +1396,20 @@ class App(tk.Tk):
             self._show_page(key)
             return {"ok": True, "page": key,
                     "message": "已打开「%s」" % PAGE_LABELS.get(key, key)}
+
+        if name == "show_pet":
+            if not self.show_pet():
+                return {"ok": True, "changed": False, "visible": True,
+                        "message": "墨墨已经在桌面上啦，不用再召唤一次"}
+            return {"ok": True, "changed": True, "visible": True,
+                    "message": "墨墨已经跳到桌面上了"}
+
+        if name == "hide_pet":
+            if not self.hide_pet():
+                return {"ok": True, "changed": False, "visible": False,
+                        "message": "现在桌面上本来就没有桌宠"}
+            return {"ok": True, "changed": True, "visible": False,
+                    "message": "桌宠已经收起来了"}
 
         if name == "propose_assign":
             return self._ai_propose_assign(args)

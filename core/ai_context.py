@@ -33,11 +33,11 @@ def item_category(cfg, item) -> str:
 
 
 def _app_state(cfg) -> list:
-    """主题与番茄钟的当前状态。
+    """主题、番茄钟与桌宠的当前状态。
 
-    这两行是「动作类」提问的前提：模型得先知道现在是不是深色、番茄钟有没有
-    在跑，才不会重复切换、也不会在已在专注时又开一个。取不到就整段跳过，
-    不能因为缺一项设置把上下文弄没。
+    这几行是「动作类」提问的前提：模型得先知道现在是不是深色、番茄钟有没有
+    在跑、桌宠在不在，才不会重复切换、也不会在已在专注时又开一个。取不到就
+    整段跳过，不能因为缺一项设置把上下文弄没。
     """
     lines = []
     get = getattr(cfg, "get_setting", None)
@@ -66,6 +66,14 @@ def _app_state(cfg) -> list:
         state = "%s中（已暂停）" % phase if p.get("paused") else "%s中" % phase
         lines.append("番茄钟：%s，剩余 %02d:%02d（本轮设定 %d 分钟）"
                      % (state, m, s, int(p.get("minutes", 0))))
+    try:
+        # 桌宠开着时说「打开」是多余的，关着时说「收起」也没有意义；
+        # 给它一个当前值，措辞才不会反着来。取的是持久化状态（运行时开关
+        # 会同步写回这一项），不是 Tk 控件的实时状态。
+        visible = bool(get("pet_visible", False))
+        lines.append("桌宠：%s" % ("已召唤（在桌面上）" if visible else "未召唤"))
+    except Exception:
+        pass
     return lines
 
 

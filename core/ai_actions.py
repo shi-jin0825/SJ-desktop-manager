@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI 可调用的「动作」——让对话能操作界面（切主题、开番茄钟、翻页、提出归类）。
+"""AI 可调用的「动作」——让对话能操作界面（切主题、开番茄钟、翻页、叫桌宠、提出归类）。
 
 与 `core/ai_tools.py` 的分工：
     * ai_tools    只读查询，返回值就是答案；
@@ -26,6 +26,8 @@ SET_THEME = "set_theme"
 START_POMO = "start_pomodoro"
 STOP_POMO = "stop_pomodoro"
 OPEN_PAGE = "open_page"
+SHOW_PET = "show_pet"
+HIDE_PET = "hide_pet"
 PROPOSE_ASSIGN = "propose_assign"
 
 # 页面 key -> 中文名。与 gui/app.py 的 NAV_ITEMS 一一对应（有测试卡一致性）。
@@ -126,6 +128,30 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": SHOW_PET,
+            "description": (
+                "把桌宠（墨墨的小人）召唤到桌面上。用户说「打开桌宠 / 召唤墨墨 / "
+                "让墨墨出来 / 把它放桌面上 / 桌宠怎么不见了」时调用。"
+                "这个函数只负责「打开」，重复调用不会把它关掉；要收起请用 hide_pet。"
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": HIDE_PET,
+            "description": (
+                "把桌面上的桌宠收起来（关掉那个悬浮小人）。用户说「收起桌宠 / "
+                "关掉桌宠 / 让墨墨回去 / 别挡着我」时调用。只负责「收起」，"
+                "重复调用无副作用；要重新召唤请用 show_pet。"
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": PROPOSE_ASSIGN,
             "description": (
                 "把桌面项目归到某个分类。**这个函数不会立刻改动数据**：它只会生成"
@@ -156,7 +182,7 @@ TOOLS = [
 ALL_TOOLS = list(QUERY_TOOLS) + TOOLS
 
 ACTION_NAMES = frozenset((SET_THEME, START_POMO, STOP_POMO, OPEN_PAGE,
-                          PROPOSE_ASSIGN))
+                          SHOW_PET, HIDE_PET, PROPOSE_ASSIGN))
 
 
 def tool_schemas(pomo_default=None, categories=None) -> list:
@@ -217,7 +243,7 @@ def validate(name: str, args: dict) -> dict:
                              % (POMO_MIN, POMO_MAX, minutes))
         return {"minutes": minutes}
 
-    if name == STOP_POMO:
+    if name in (STOP_POMO, SHOW_PET, HIDE_PET):
         return {}
 
     if name == OPEN_PAGE:

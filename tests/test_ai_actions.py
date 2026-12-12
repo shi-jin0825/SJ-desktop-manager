@@ -16,7 +16,7 @@ class TestSchemas(unittest.TestCase):
         names = [t["function"]["name"] for t in ai_actions.TOOLS]
         self.assertEqual(names, ["set_theme", "start_pomodoro",
                                  "stop_pomodoro", "open_page",
-                                 "propose_assign"])
+                                 "show_pet", "hide_pet", "propose_assign"])
 
     def test_all_tools_merge_queries_and_actions(self):
         from core.ai_tools import TOOLS as QUERIES
@@ -125,6 +125,34 @@ class TestValidatePage(unittest.TestCase):
         for bad in ("dashboard", "", None):
             with self.assertRaises(ValueError):
                 ai_actions.validate(ai_actions.OPEN_PAGE, {"page": bad})
+
+
+class TestValidatePet(unittest.TestCase):
+    """桌宠必须是「打开 / 收起」两个幂等动作，不能做成一个开关。
+
+    做成 toggle 的话，桌宠已经开着时「打开桌宠」反而会把它关掉——
+    同一句话两种结果，比不支持这个功能更让人困惑。
+    """
+
+    def test_both_take_no_args(self):
+        self.assertEqual(ai_actions.validate(ai_actions.SHOW_PET, {}), {})
+        self.assertEqual(ai_actions.validate(ai_actions.HIDE_PET, {}), {})
+        # 模型偶尔会多塞参数，无参动作一律忽略
+        self.assertEqual(ai_actions.validate(ai_actions.SHOW_PET,
+                                             {"visible": True}), {})
+
+    def test_no_toggle_action(self):
+        names = [t["function"]["name"] for t in ai_actions.TOOLS]
+        self.assertNotIn("toggle_pet", names)
+        self.assertTrue(ai_actions.is_action(ai_actions.SHOW_PET))
+        self.assertTrue(ai_actions.is_action(ai_actions.HIDE_PET))
+
+    def test_descriptions_are_distinct(self):
+        """两个描述得各说各的，否则模型分不清该调哪个。"""
+        by_name = {t["function"]["name"]: t["function"]["description"]
+                   for t in ai_actions.TOOLS}
+        self.assertIn("打开", by_name[ai_actions.SHOW_PET])
+        self.assertIn("收起", by_name[ai_actions.HIDE_PET])
 
 
 class TestRunner(unittest.TestCase):

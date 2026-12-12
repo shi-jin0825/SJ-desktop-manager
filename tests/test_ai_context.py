@@ -103,9 +103,10 @@ class TestSnapshot(unittest.TestCase):
 class StateCfg(FakeCfg):
     """带设置项的 cfg：主题 / 番茄钟状态要进快照。"""
 
-    def __init__(self, theme="light", pomodoro=None, **kw):
+    def __init__(self, theme="light", pomodoro=None, pet_visible=False, **kw):
         super().__init__(**kw)
-        self._settings = {"theme": theme, "pomodoro": pomodoro}
+        self._settings = {"theme": theme, "pomodoro": pomodoro,
+                          "pet_visible": pet_visible}
 
     def get_setting(self, key, default=None):
         return self._settings.get(key, default)
@@ -138,6 +139,13 @@ class TestAppState(unittest.TestCase):
         ctx = build_context(StateCfg(pomodoro=p), [], stamp="T")
         self.assertIn("休息中（已暂停）", ctx)
         self.assertIn("剩余 05:00", ctx)
+
+    def test_pet_line(self):
+        """桌宠开关状态要进快照：否则「打开桌宠」在已开时也会照说一遍。"""
+        self.assertIn("桌宠：已召唤",
+                      build_context(StateCfg(pet_visible=True), [], stamp="T"))
+        self.assertIn("桌宠：未召唤",
+                      build_context(StateCfg(pet_visible=False), [], stamp="T"))
 
     def test_cfg_without_settings_still_works(self):
         """老 FakeCfg（没有 get_setting）不能因为缺这个接口就整段失败。"""
