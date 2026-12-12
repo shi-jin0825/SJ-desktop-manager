@@ -10,7 +10,7 @@ import os
 import unittest
 import urllib.error
 
-from core import ai_client, ai_tools
+from core import ai_client, ai_history, ai_tools
 
 
 class TestApiKey(unittest.TestCase):
@@ -187,6 +187,121 @@ class TestToolLoop(unittest.TestCase):
         answer = ai_client.ask_ai("你好", tools=ai_tools.TOOLS)
         self.assertEqual(answer, "普通回答")
         self.assertNotIn("tools", self.posted[0])
+
+
+class TestHistory(unittest.TestCase):
+    """多轮历史：夹在 system 与当前问题之间，且不影响无历史的旧结构。
+
+    这几条卡两件事：① 消息顺序必须是 system → 历史 → 当前问题（顺序错了
+    模型会把历史当成"当前在问的"）；② 当前问题只出现一次（重复会让模型
+    以为用户在追问同一件事）。
+    """
+
+    HISTORY = [
+        {"role": "user", "content": "还有几个没整理"},
+        {"role": "assistant", "content": "有 3 个"},
+    ]
+
+    def test_history_sits_between_system_and_question(self):
+        body = ai_client._build_body("那第 2 个是什么", "系统提示",
+                                     history=self.HISTORY)
+        msgs = body["messages"]
+        self.assertEqual([m["role"] for m in msgs],
+                         ["system", "user", "assistant", "user"])
+        self.assertEqual(msgs[1]["content"], "还有几个没整理")
+        self.assertEqual(msgs[2]["content"], "有 3 个")
+        self.assertEqual(msgs[3]["content"], "那第 2 个是什么")
+
+    def test_question_appears_once(self):
+        """真实链路：build_history 在提问前算好，当前这句只由 _build_body 追加。"""
+        log = [("momo", "开场白"), ("me", "还有几个没整理"), ("momo", "有 3 个")]
+        history = ai_history.build_history(log, skip_texts=("墨墨正在翻一遍桌面…",))
+        body = ai_client._build_body("那第 2 个是什么", "系统提示",
+                                     history=history)
+        contents = [m["content"] for m in body["messages"]]
+        self.assertEqual(contents.count("那第 2 个是什么"), 1)
+        self.assertEqual(contents.count("还有几个没整理"), 1)
+
+    def test_empty_history_keeps_old_shape(self):
+        for empty in (None, [], [{}], [{"role": "system", "content": "x"}]):
+            body = ai_client._build_body("问题", "系统提示", history=empty)
+            self.assertEqual(len(body["messages"]), 2,
+                             "history 为空时消息结构必须与旧版一致")
+
+    def test_illegal_entries_filtered(self):
+        body = ai_client._build_body("问题", "系统提示", history=[
+            {"role": "tool", "content": "{}"},      # 工具中间态不进历史
+            {"role": "user", "content": "  "},      # 空白
+            {"content": "无角色"},
+            "土字符串",
+            {"role": "assistant", "content": "有效"},
+        ])
+        self.assertEqual([m["role"] for m in body["messages"]],
+                         ["system", "assistant", "user"])
+
+    def test_history_with_tools_keeps_order(self):
+        body = ai_client._build_body("问题", "系统提示", tools=ai_tools.TOOLS,
+                                     history=self.HISTORY)
+        msgs = body["messages"]
+        self.assertEqual(msgs[0]["role"], "system")
+        self.assertEqual(msgs[-1], {"role": "user", "content": "问题"})
+        self.assertIn("先调用", msgs[0]["content"])     # 工具提示仍写进 system
+
+
+class TestHistoryPassthrough(unittest.TestCase):
+    """ask_ai(history=...) 必须真的进请求，而不是被吞掉。"""
+
+    def setUp(self):
+        os.environ["ZHIPU_API_KEY"] = "test-key"
+        self.posted = []
+        self._orig_post = ai_client._post
+
+    def tearDown(self):
+        ai_client._post = self._orig_post
+        os.environ.pop("ZHIPU_API_KEY", None)
+
+    def _script(self, payloads):
+        queue = list(payloads)
+
+        def fake_post(body):
+            self.posted.append(json.loads(json.dumps(body)))
+            return queue.pop(0)
+
+        ai_client._post = fake_post
+
+    @staticmethod
+    def _answer(text):
+        return {"choices": [{"message": {"role": "assistant", "content": text}}]}
+
+    def test_history_reaches_request_body(self):
+        self._script([self._answer("是第 2 个")])
+        history = [{"role": "user", "content": "还有几个没整理"},
+                   {"role": "assistant", "content": "有 3 个"}]
+        ai_client.ask_ai("那第 2 个是什么", history=history)
+        msgs = self.posted[0]["messages"]
+        self.assertEqual(len(msgs), 4)
+        self.assertEqual(msgs[-2]["content"], "有 3 个")
+
+    def test_history_survives_tool_round(self):
+        """工具回填只往末尾追加，历史不能被打乱或丢失。"""
+        self._script([
+            {"choices": [{"message": {
+                "role": "assistant", "content": "",
+                "tool_calls": [{"id": "c1", "type": "function",
+                                "function": {"name": "count_uncategorized",
+                                             "arguments": "{}"}}]}}]},
+            self._answer("还是 3 个"),
+        ])
+        history = [{"role": "user", "content": "还有几个"},
+                   {"role": "assistant", "content": "有 3 个"}]
+        answer = ai_client.ask_ai("再查一次", tools=ai_tools.TOOLS,
+                                  tool_runner=lambda n, a: '{"uncategorized": 3}',
+                                  history=history)
+        self.assertEqual(answer, "还是 3 个")
+        msgs = self.posted[1]["messages"]
+        self.assertEqual(msgs[1]["content"], "还有几个")     # 历史仍在原位
+        self.assertEqual(msgs[2]["content"], "有 3 个")
+        self.assertEqual(msgs[-1]["role"], "tool")           # 工具结果追加在末尾
 
 
 if __name__ == "__main__":

@@ -59,12 +59,18 @@ def _api_key() -> str:
 
 
 def _build_body(question: str, system_prompt: str, context: str = "",
-                tools: list = None) -> dict:
+                tools: list = None, history: list = None) -> dict:
     """构造智谱 API 请求体（与 OpenAI 兼容的 chat/completions 格式）。
 
     context 非空时并进 system 消息：它是「环境事实」而不是用户说的话，
     放 system 里模型才会当权威数据用；也没有多一条 user 消息去干扰
     「谁在提问」的判断。context 为空时消息结构与旧版完全一致（两条）。
+
+    history 是之前几轮对话 [{"role","content"}]，夹在 system 与当前问题之间。
+    只认 user / assistant 两种角色：工具调用的中间态（assistant.tool_calls、
+    role=tool）在上一轮就已经收敛成最终回答了，没必要把原始工具结果
+    再塞一遍——那既占 token，又可能让模型以为工具结果是最新数据。
+    history 为空时结构与旧版逐字一致（两条消息），旧行为零影响。
 
     tools 非空时带上 function calling 定义，并追加一句「先调函数、别凭印象」
     的行为约束 —— 实测不写这句，模型面对「还有几个」仍会直接算个大概。
@@ -73,10 +79,15 @@ def _build_body(question: str, system_prompt: str, context: str = "",
     ctx = (context or "").strip()
     if ctx:
         system = "%s\n\n%s%s" % (system_prompt, CONTEXT_HEADER, ctx)
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": question},
-    ]
+    messages = [{"role": "system", "content": system}]
+    for m in history or ():
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = (m.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": question})
     body = {
         "model": DEFAULT_MODEL,
         "messages": messages,
@@ -149,7 +160,7 @@ class _NoKeyError(Exception):
 
 def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
            context: str = "", tools: list = None,
-           tool_runner=None) -> str:
+           tool_runner=None, history: list = None) -> str:
     """同步调用智谱 GLM，返回模型回复文本。
 
     :param context:     环境事实快照（`core.ai_context.build_context()` 的产物）。
@@ -157,6 +168,9 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     :param tools:       function calling 的 schema 列表（`core.ai_tools.TOOLS`）。
     :param tool_runner: `runner(name, arguments_json) -> json_str`，真正执行函数。
                         两个都给了才会启用工具，否则就是普通问答。
+    :param history:     之前的对话 [{"role","content"}]，一般由
+                        `core.ai_history.build_history()` 生成（已裁剪）。
+                        传了它模型才记得「你刚才说的那些」，否则每轮失忆。
 
     工具循环：模型要调函数 → 本地执行 → 结果回填 → 再问一轮。最多
     MAX_TOOL_ROUNDS 轮，最后一轮强制不带 tools，逼它拿现有信息作答，
@@ -170,7 +184,7 @@ def ask_ai(question: str, system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     """
     use_tools = bool(tools and tool_runner)
     body = _build_body(question, system_prompt, context,
-                       tools if use_tools else None)
+                       tools if use_tools else None, history)
     stripped_plain = False     # 已因「接口不支持 tools」降级过一次
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):

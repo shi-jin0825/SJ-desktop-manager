@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.22"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.23"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2507,6 +2507,9 @@ class AIChatDialog(tk.Toplevel):
     W, H = px(520), px(600)
     CHAT_MAX_W = px(400)   # 气泡最大宽度（再宽就换行）
     GREETING = "🤖 嗨！我是墨墨～能帮你查桌面、切深浅色、开番茄钟，也能直接跳到某个页面。"
+    # 等待气泡的文案。抽成常量有两个用处：一是"翻桌面…"和回答之间要能原地替换，
+    # 二是构建对话历史时要按它排除——否则模型会以为上一轮自己就是这么答的。
+    WAIT_TEXT = "墨墨正在翻一遍桌面…"
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -2607,17 +2610,24 @@ class AIChatDialog(tk.Toplevel):
         question = (self._entry.var.get() or "").strip()
         if not question or self._busy:
             return
+        # 历史必须在「把当前这句塞进 _log」之前算好：`ask_ai` 会把 question
+        # 单独追加在 messages 末尾，若历史里也有它，模型会看到同一句话出现
+        # 两遍，理解成「用户在追问同一件事」，回答口径就歪了。
+        # WAIT_TEXT 一并排除：等待气泡不是模型真正说过的话。
+        from core.ai_history import build_history
+        history = build_history(self._log, skip_texts=(self.WAIT_TEXT,))
         self._entry.var.set("")
         self._bubble(question, "me")
         self._busy = True
         self._set_send_enabled(False)
         # 现在会先调只读函数查真实数据（可能要两轮请求），文案说清在干什么，
         # 别让用户对着「思考中」干等
-        self._bubble("墨墨正在翻一遍桌面…", "momo")
+        self._bubble(self.WAIT_TEXT, "momo")
         # 关键：走主窗口的 ask_momo，子线程发请求、主线程回调刷新
         self.app.ask_momo(
             question,
             on_done=self._on_reply,
+            history=history,
         )
 
     def _on_reply(self, answer):

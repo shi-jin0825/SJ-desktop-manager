@@ -1386,7 +1386,7 @@ class App(tk.Tk):
             pass        # 重绘失败不能影响已经完成的主题切换
 
     def ask_momo(self, question, on_done=None, on_start=None,
-                 context=None, system_prompt=None, tools=True):
+                 context=None, system_prompt=None, tools=True, history=None):
         """主窗口级 AI 入口：子线程发请求，回调刷新 UI，不卡界面。
 
         on_start(text)：请求发出前在主线程回调（用于显示「思考中…」）。
@@ -1397,6 +1397,9 @@ class App(tk.Tk):
         system_prompt：换人设 / 换任务口径；None 用 ai_client 的默认提示词。
         tools：是否开放工具。开=查询（桌面数据）+ 动作（切主题 / 番茄钟 / 翻页）；
                关掉就是纯问答，模型只能靠 context 里那点信息作答。
+        history：之前的对话 [{"role","content"}]，由调用方用
+                 `core.ai_history.build_history()` 生成（已裁剪、已排除当前问题）。
+                 默认 None = 单轮问答（旧行为）。
 
         线程安全：子线程里拿到结果后用 self.after(0, ...) 切回主线程，
         绝不从子线程直接碰任何 Tk 控件；动作类工具经 run_on_main 回主线程执行。
@@ -1419,7 +1422,8 @@ class App(tk.Tk):
 
                 tool_schema = ai_actions.tool_schemas(self.pomo_minutes)
             answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT,
-                            ctx, tools=tool_schema, tool_runner=tool_runner)
+                            ctx, tools=tool_schema, tool_runner=tool_runner,
+                            history=history)
             # 切回主线程刷新 UI
             try:
                 self.after(0, lambda: on_done(answer) if on_done else None)
