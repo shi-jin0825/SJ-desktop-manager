@@ -31,7 +31,7 @@ from gui.navicons import IconLabel
 from gui import reveal
 from gui.widgets import (center_window, fit_label, load_image_file, hline,
                          IconButton, ModernButton, RoundedEntry, ScrolledFrame,
-                         Tooltip)
+                         Tooltip, install_input_mode)
 
 APP_TITLE = "墨墨桌面管理助手"
 # 窗口尺寸也随 DPI 缩放：字体在高分屏上被 Tk 放大，窗口、下限不同步的话
@@ -110,6 +110,8 @@ class App(tk.Tk):
         for seq in ("<Control-Shift-KeyPress-D>", "<Control-Shift-KeyPress-d>"):
             self.bind(seq, self._on_theme_hotkey)
         self.bind_all("<MouseWheel>", self._on_wheel)
+        # 记「最近一次是鼠标还是键盘」：焦点环只跟键盘走，跳出去再回来不诈尸
+        install_input_mode(self)
         self.protocol("WM_DELETE_WINDOW", self._quit)
         self._init_hotkey()
         self._restore_pomodoro()          # 重启后恢复计时（退出不再丢一轮专注）

@@ -157,15 +157,46 @@ class ButtonKeyboardTest(unittest.TestCase):
         btn.destroy()
 
     def test_focus_ring_skipped_for_mouse_focus(self):
+        from gui import widgets
         btn, _ = self._btn(primary=True)
-        import time
-        btn._click_ts = time.monotonic()      # 刚点过 = 鼠标焦点
+        widgets.note_input(widgets.INPUT_POINTER)   # 点了一下 = 鼠标焦点
         btn._set_focus_ring(True)
         self.assertFalse(btn._focus_ring)
-        btn._click_ts = 0.0                   # Tab 进来 = 键盘焦点
+        widgets.note_input(widgets.INPUT_KEYBOARD)  # Tab 进来 = 键盘焦点
         btn._set_focus_ring(True)
         self.assertTrue(btn._focus_ring)
         btn._set_focus_ring(False)
+        self.assertFalse(btn._focus_ring)
+        btn.destroy()
+
+    def test_focus_ring_survives_window_focus_blip(self):
+        """回归：点「打开桌面 / 管理分类」后焦点会离开主窗再回来。
+
+        旧实现按「按下鼠标后 0.4 秒内不画」判，跳去资源管理器或弹个对话框
+        再回来早过了时限，焦点落回按钮就亮一圈蓝框，像被选中了。
+        现在按输入来源判，隔多久回来都不该亮；按过 Tab 才亮。
+        """
+        from gui import widgets
+        btn, _ = self._btn()
+        widgets.note_input(widgets.INPUT_POINTER)
+        btn._set_focus_ring(True)          # 鼠标按下，Canvas 拿到焦点
+        btn._set_focus_ring(False)         # 弹窗 / 资源管理器抢走焦点
+        btn._set_focus_ring(True)          # 关掉后焦点回到按钮（可能已在几秒之后）
+        self.assertFalse(btn._focus_ring, "鼠标点出来的焦点回来时不该画环")
+
+        widgets.note_input(widgets.INPUT_KEYBOARD)   # 用户改用 Tab
+        btn._set_focus_ring(False)
+        btn._set_focus_ring(True)
+        self.assertTrue(btn._focus_ring, "Tab 进来的焦点必须画环")
+        btn.destroy()
+
+    def test_press_switches_input_mode_to_pointer(self):
+        """鼠标按下按钮时先切到 pointer 再 focus_set，FocusIn 才不会误画。"""
+        from gui import widgets
+        btn, _ = self._btn()
+        widgets.note_input(widgets.INPUT_KEYBOARD)
+        btn._on_press()
+        self.assertEqual(widgets._input_mode, widgets.INPUT_POINTER)
         self.assertFalse(btn._focus_ring)
         btn.destroy()
 

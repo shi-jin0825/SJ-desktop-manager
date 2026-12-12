@@ -20,6 +20,37 @@ from gui import fonts
 from gui.tokens import BAR_H, BTN_H_LG, BTN_H_SM, BTN_PAD, CHECKBOX, FS, RADIO, SP, px
 
 
+# ---- 输入方式：鼠标还是键盘 ----
+# 焦点环只该给键盘用户看。上一版用「按下鼠标后 0.4 秒内不画」来区分，
+# 但有些按钮点完焦点会离开主窗再回来：点「打开桌面」跳去资源管理器，
+# 点「管理分类」弹出对话框——回到应用时早就过了 0.4 秒，焦点落回按钮，
+# 环就亮起来，看着像按钮被选中了（accent 是蓝色，像系统焦点框）。
+#
+# 所以不猜时间，记来源：鼠标按过就是 pointer，按下 Tab 才转回 keyboard。
+# 环只在 keyboard 模式下画，跳出去再回来也不会诈尸。
+INPUT_POINTER = "pointer"
+INPUT_KEYBOARD = "keyboard"
+_input_mode = INPUT_KEYBOARD
+
+
+def note_input(mode):
+    global _input_mode
+    if mode != _input_mode:
+        _input_mode = mode
+
+
+def install_input_mode(widget):
+    """在整棵控件树上记录最近一次输入方式。
+
+    绑在 all 标签上而不是逐个控件：Toplevel 弹窗、下拉、输入框里的点击
+    和 Tab 都算数，否则「在对话框里点一下再回来」这种路径会漏。
+    """
+    widget.bind_all("<ButtonPress>", lambda e: note_input(INPUT_POINTER),
+                    add="+")
+    for seq in ("<KeyPress-Tab>", "<KeyPress-ISO_Left_Tab>"):
+        widget.bind_all(seq, lambda e: note_input(INPUT_KEYBOARD), add="+")
+
+
 # ---- 颜色小工具（渐变按钮用）----
 def hex_rgb(color: str):
     color = (color or "#000000").lstrip("#")
@@ -300,7 +331,6 @@ class ModernButton(tk.Canvas):
         self._enabled = True
         self._img = None        # 胶囊位图（持有引用，防止被回收）
         self._focus_ring = False   # 是否画焦点环（只给键盘进来的焦点画）
-        self._click_ts = 0.0    # 最近一次鼠标按下，用来区分「鼠标焦点」和「键盘焦点」
 
         f = tkfont.Font(font=self.font)
         tw = f.measure(text) if text else 0
@@ -336,16 +366,20 @@ class ModernButton(tk.Canvas):
         """焦点环只在「键盘走进来」时出现。
 
         鼠标点按钮也会让 Canvas 拿到焦点（这样按 Tab 能从这里接着走），
-        但那时画一圈框会像是按钮被选中了。所以按下鼠标的 0.4 秒内不画，
-        过了这道门槛（Tab / Shift+Tab 进来）才画。
+        但那时画一圈框会像是按钮被选中了。判定依据是最近一次输入是
+        鼠标还是 Tab，不是「刚点过多久」——点了「打开桌面」跳到资源
+        管理器、点了「管理分类」弹出对话框，回来时焦点又落在这个按钮
+        上，用时间窗判会误亮。
         """
-        ring = bool(on) and (time.monotonic() - self._click_ts) > 0.4
+        ring = bool(on) and self._enabled and _input_mode == INPUT_KEYBOARD
         if ring != self._focus_ring:
             self._focus_ring = ring
             self._paint()
 
     def _on_press(self, e=None):
-        self._click_ts = time.monotonic()
+        # 先记「这一下是鼠标」，再 focus_set：焦点事件可能在 idle 里派发，
+        # 那时模式已经切好，FocusIn 不会画环。
+        note_input(INPUT_POINTER)
         self._set_pressed(True)
         try:
             self.focus_set()        # 点了谁，Tab 就从谁往后走
