@@ -1258,7 +1258,23 @@ class App(tk.Tk):
             pass
         self._ai_dialog = AIChatDialog(self, self)
 
-    def ai_context_snapshot(self):
+    def _ai_items(self):
+        """取一份桌面项列表给 AI 用（快照与工具共用同一份，避免扫两遍）。
+
+        优先复用首页已经扫好并回填过分类的结果；首页还没建时才自己扫。
+        跑在子线程里，因此只碰纯数据。
+        """
+        page = (getattr(self, "_pages", None) or {}).get("home")
+        items = list(getattr(page, "items", None) or ())
+        if items:
+            return items
+        try:
+            from core.scanner import scan_desktop
+            return scan_desktop()
+        except Exception:
+            return []
+
+    def ai_context_snapshot(self, items=None):
         """把当前桌面状态压成一段事实文本，供 AI 对话做上下文注入。
 
         没有这段，「帮我看看还有几个软件没归类」这类问题模型根本无从回答：
@@ -1269,15 +1285,8 @@ class App(tk.Tk):
         """
         from core.ai_context import build_context
 
-        page = (getattr(self, "_pages", None) or {}).get("home")
-        items = list(getattr(page, "items", None) or ())
-        if not items:
-            # 首页还没建（或扫描为空）时自己扫一次，宁可慢一点也别给空上下文
-            try:
-                from core.scanner import scan_desktop
-                items = scan_desktop()
-            except Exception:
-                items = []
+        if items is None:
+            items = self._ai_items()
         try:
             return build_context(self.cfg, items,
                                  page_label=PAGE_LABELS.get(self.current_key, ""))
@@ -1285,7 +1294,7 @@ class App(tk.Tk):
             return ""      # 上下文拼不出来就退化成纯问答，别挡住回答
 
     def ask_momo(self, question, on_done=None, on_start=None,
-                 context=None, system_prompt=None):
+                 context=None, system_prompt=None, tools=True):
         """主窗口级 AI 入口：子线程发请求，回调刷新 UI，不卡界面。
 
         on_start(text)：请求发出前在主线程回调（用于显示「思考中…」）。
@@ -1294,14 +1303,22 @@ class App(tk.Tk):
                  才是纯问答。业务侧要喂自定义数据（比如某个弹窗的选中集）
                  就直接传，不必再改本函数。
         system_prompt：换人设 / 换任务口径；None 用 ai_client 的默认提示词。
+        tools：是否开放只读查询函数（count_uncategorized / list_by_category）。
+               关掉就是纯问答，模型只能靠 context 里那点信息作答。
 
         线程安全：子线程里拿到结果后用 self.after(0, ...) 切回主线程，
         绝不从子线程直接碰任何 Tk 控件。
         """
         def _worker():
             from core.ai_client import DEFAULT_SYSTEM_PROMPT, ask_ai
-            ctx = self.ai_context_snapshot() if context is None else context
-            answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT, ctx)
+            items = self._ai_items()      # 一次扫描，快照与工具共用
+            ctx = self.ai_context_snapshot(items) if context is None else context
+            tool_schema = tool_runner = None
+            if tools:
+                from core.ai_tools import TOOLS, make_runner
+                tool_schema, tool_runner = TOOLS, make_runner(self.cfg, items)
+            answer = ask_ai(question, system_prompt or DEFAULT_SYSTEM_PROMPT,
+                            ctx, tools=tool_schema, tool_runner=tool_runner)
             # 切回主线程刷新 UI
             try:
                 self.after(0, lambda: on_done(answer) if on_done else None)

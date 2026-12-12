@@ -17,7 +17,7 @@ import time
 UNCAT_LIMIT = 15
 
 
-def _cat_of(cfg, item) -> str:
+def item_category(cfg, item) -> str:
     """取某个桌面项的分类。
 
     items 来自页面扫描结果，通常已经带好 `category`；刚扫描出来还没回填的
@@ -51,7 +51,7 @@ def build_context(cfg, items, page_label: str = "",
         counts = {}
 
     uncat = [getattr(i, "display_name", "") or getattr(i, "name", "")
-             for i in items if not _cat_of(cfg, i)]
+             for i in items if not item_category(cfg, i)]
 
     lines = ["【当前状态快照｜%s】" % (stamp or time.strftime("%Y-%m-%d %H:%M"))]
     if page_label:

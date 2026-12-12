@@ -81,7 +81,7 @@ MAX_PREVIEW = PREVIEW_COLS ** 2
 
 UNDO_DEPTH = 10         # 「撤销上一步」最多记住几步整理操作
 
-APP_VERSION = "v1.18.20"     # 设置页「关于」显示；发版时跟着更新日志一起改
+APP_VERSION = "v1.18.21"     # 设置页「关于」显示；发版时跟着更新日志一起改
 KIND_LABEL = {"shortcut": "快捷方式", "dir": "文件夹", "file": "文件"}
 
 
@@ -2579,7 +2579,9 @@ class AIChatDialog(tk.Toplevel):
         self._bubble(question, "me")
         self._busy = True
         self._set_send_enabled(False)
-        self._bubble("墨墨正在思考中…", "momo")
+        # 现在会先调只读函数查真实数据（可能要两轮请求），文案说清在干什么，
+        # 别让用户对着「思考中」干等
+        self._bubble("墨墨正在翻一遍桌面…", "momo")
         # 关键：走主窗口的 ask_momo，子线程发请求、主线程回调刷新
         self.app.ask_momo(
             question,
