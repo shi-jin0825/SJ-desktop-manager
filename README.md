@@ -11,10 +11,10 @@
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?style=flat-square&logo=windows&logoColor=white)](#)
 [![Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-brightgreen?style=flat-square)](#技术架构与工程亮点)
-[![Version](https://img.shields.io/badge/version-v1.16.0-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.16.0)
-[![Tests](https://img.shields.io/badge/tests-62%20passing-success?style=flat-square)](#测试与持续集成)
+[![Version](https://img.shields.io/badge/version-v1.18.28-blue?style=flat-square)](https://github.com/shi-jin0825/SJ-desktop-manager/releases/tag/v1.18.28)
+[![Tests](https://img.shields.io/badge/tests-397%20passing-success?style=flat-square)](#测试与持续集成)
 [![CI](https://img.shields.io/github/actions/workflow/status/shi-jin0825/SJ-desktop-manager/tests.yml?style=flat-square&label=CI)](https://github.com/shi-jin0825/SJ-desktop-manager/actions/workflows/tests.yml)
-[![Code Size](https://img.shields.io/badge/code%20size-~10.3k%20LOC-informational?style=flat-square)](#项目结构)
+[![Code Size](https://img.shields.io/badge/code%20size-~14.2k%20LOC-informational?style=flat-square)](#项目结构)
 
 [中文](#zh) · [English](#english)
 
@@ -44,7 +44,7 @@ Windows 桌面的整理方式，二十年来几乎没有变化：图标只能靠
 
 **墨墨桌面管理助手**换了一个思路：它不接管你的桌面，而是把桌面上的文件、文件夹与快捷方式**映射**成一块类似手机桌面的磁贴屏——真实图标、自适应网格、可分类收纳、可全局搜索，底层文件一个都不搬动。
 
-更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.16.0，累计 40 个版本，约 13,300 行 Python**，并配有 **118 项自动化测试** 与跨平台 CI。
+更具辨识度的是，它以 **零第三方运行时依赖** 为技术底线：图形界面用 `tkinter`，系统图标提取、CPU / 内存 / 网速采集、全局热键、快捷方式创建全部通过 `ctypes` 直调 Win32 与 COM 接口实现，连 PNG 编码都是用 `zlib + struct` 手写的。项目迭代至 **v1.18.28，累计 72 个版本，约 14,200 行产品代码（另有 5,400 行测试）**，并配有 **397 项自动化测试** 与跨平台 CI。每个可对应到提交的版本都打了 tag，`git tag -l` 可逐个回溯。
 
 > 一句话概括：**一个把"少装一个库"当成架构约束，而不是当成偷懒理由的桌面工具。**
 
@@ -183,7 +183,7 @@ flowchart TB
 | 设计规范落地 | `gui/tokens.py` 全量令牌；页面中无裸像素常量 |
 | 桌宠物理表现 | `gui/pet.py` 抓取 / 重力 / 反弹 / 落地压缩状态机 |
 | 多步撤销 | `core/undo.py` → `UndoStack`，含栈深上限 |
-| 测试与 CI | `tests/` 14 个测试文件，390 项用例；`.github/workflows/tests.yml` 矩阵构建 |
+| 测试与 CI | `tests/` 14 个测试文件，397 项用例；`.github/workflows/tests.yml` 矩阵构建 |
 
 ---
 
@@ -368,7 +368,7 @@ SJ-desktop-manager/
 │   ├── navicons.py          #   侧边栏线性图标
 │   └── category_ops.py      #   分类交互编排
 │
-├── tests/                   # 390 项自动化测试
+├── tests/                   # 397 项自动化测试
 │   ├── test_core.py         #   配置 / 扫描 / 倒计时 / 撤销
 │   ├── test_ai_client.py    #   AI 客户端错误分支（含 Mock 网络）
 │   ├── test_gui.py          #   GUI 冒烟
@@ -461,27 +461,27 @@ Python 安装时未包含 tcl/tk 组件。Windows 请重新运行 [python.org](h
 
 ## 更新日志
 
-### v1.16.0 — 换一套「靛墨」配色：靛蓝主色 + 暖沙侧栏
+### v1.18.28 — 搜索真的能找到文件了：已归类项也平铺出来，并标出归属
 
-- 配色从蓝紫渐变换成「靛墨」：主色 `#1f47c9`（色相 226°，接住桌面图标里占 17.8% 的那批深蓝）、侧栏整块暖沙 `#faf6f0` 成为全界面唯一暖区，与冷色内容区形成冷暖分区
-- 取色不是凭感觉：对桌面 16 个图标做饱和度加权的色相聚类（青蓝 30.1% / 蓝 17.8% / 青绿 14.9% / 紫 9.4% / 暖沙 9.2%），旧主色 232° 只覆盖了其中约四分之一
-- 深色主题独立调值：强调色提亮并降饱和（S 73% → 64%），避免近黑底上「发光刺眼」；语义三色的明度阶梯在两种主题下方向相反，保证 `danger` 恒为对比最高的一档
-- 令牌键零增删、只换值，`core/` 与所有调用点零改动；全部对比度纳入 `test_design.py` 自动校验
-- 顺带修掉工具栏静默丢按钮的 bug：`_button_row` 以前按固定估宽 156 算列数，主操作按钮实际 240+，最后一个按钮被挤出容器（1280 宽下「刷新」看不见也点不到）；改为按真实宽度分行，5 个按钮折行是 3+2 而不是 4+1，并补 6 项测试
+- **搜索态平铺匹配项**：不再只画未分类项，命中项（含已归类的）全部摆出来，可直接双击打开；搜分类名时分类卡照旧保留，该类所有项同时铺开
+- **磁贴标出归属**：名字下方加一行 `text_3` 灰度小字显示所属分类，磁贴太矮时自动省略，不会溢出
+- **分类卡只认名字匹配**：计数用全量（`工具 (13)` 不再变成 `工具 (1)`）
+- **输入防抖 120ms**：平铺后一次 refresh 要重建几十个磁贴、重新解码图标，逐字符重建会反复闪；清除 / Esc / 回车仍立即生效并顶掉排队任务
+- 顺带修一个测量基准错误：判断标签放不放得下时按 `icon_slot` 算，名字的 y 却用 `icon_size`，前者大 26px，会把放得下的标签误判掉
 
-### v1.15.1 — 退出不再拦一道「确定要退出吗」
+### v1.18.27 — 多选工具条收成一颗「撤销上一步」，多选退出改 Esc
 
-- 去掉退出确认弹窗：侧栏「退出」与窗口关闭按钮共用 `App._quit`，一处改动两边生效
-- 收尾动作（番茄钟停表、热键注销、桌宠状态落盘、窗口几何保存）全部保留，只删掉 `askyesno` 那层判断
-- 测试 112 项全绿
+- **只留撤销**：那条区只在「还有可撤销步骤」时出现，一行放完（按钮 + `上次整理了 N 项 · 可撤销 M 步`）；栈空即消失，平时不占位
+- **多选不再占位**：选中状态改由磁贴描边表达，不再额外拉一行文字
+- **Esc 清空多选**：绑在顶层窗口（磁贴是不可聚焦的 Canvas，事件沿 widget → class → toplevel 冒泡），只在真有选中时接手；换主题重建外壳时旧绑定随页面解掉
+- 删掉 `sel_menu` / `_popup_move` / `_unassign_selected` 三处死代码；代价是批量「移出分类」取消，单项右键仍可移出
 
-### v1.15.0 — 首页操作分级 + 磁贴重排：主操作分得清，图标不再「破洞」
+### v1.18.26 — 倒计时 / 日程 / 分类 / 番茄钟默认值都能用嘴改；顺带修掉三个真 bug
 
-- 工具栏从一档变三档：`primary`（强调色渐变）→ 默认（表面色胶囊）→ `weak`（无填充纯文字），且 `primary` / `weak` 支持多选；首页改为「新建分类 + 桌面宠物」双主操作前置、「刷新」退到最后并去掉填充
-- `ModernButton` 新增 `ghost` 态：静止态只画文字，hover 才浮出淡底，避免同色胶囊在画布上留下方形色差
-- 磁贴基准 96×108 → 104×116、名称字号 9pt → 10pt；1080p 下从 7 列收到 5 列，卡片更大、右下的空白收敛
-- 新增图标槽 `tokens.ICON_SLOT`（64×64 / 圆角 14）：白色资源图标不再直接贴深色卡片形成高亮噪点，不同尺寸图标的视觉重量也被拉齐
-- 测试 112 项全绿（手动档位断言随基准更新）
+- **新增 7 个动作**：`add_countdown` / `add_plan` / `set_plan_done` / `remove_item` / `add_category` / `rename_category` / `set_pomodoro_defaults`，工具表 14 个仍按「一个函数一件事」拆
+- **删除类合成一个函数**（`remove_item(kind, title)`）：三个几乎同名的 `remove_xxx` 只会让模型选错；`kind` 认 countdown / plan / category 与中文说法
+- **删除只出确认卡片**：点「确认删除」才落盘，模型拿到的返回值是 `status=awaiting_confirmation`
+- **标题匹配宁可报错绝不猜**：精确 → 唯一包含 → 多命中回候选清单，零命中回现有清单
 
 ### v1.14.4 — 滚轮不再"逛一次设置页就失灵" + 桌宠拖不出屏幕
 
@@ -553,7 +553,7 @@ For two decades, organizing a Windows desktop has meant one of two things: dragg
 
 MoMo takes a different route. It does not take over your desktop — it **maps** the files, folders and shortcuts already there into an adaptive, icon-accurate tile board with folders, categories and instant search. **No file is ever moved, renamed or deleted.**
 
-Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.16.0 across 40 releases, ~13,300 lines of Python, 118 automated tests**, and a cross-platform CI matrix.
+Under the hood, the project holds a deliberately strict constraint: **zero third-party runtime dependencies.** The UI is built with `tkinter`; system icon extraction, CPU / memory / network sampling, global hotkeys and shortcut creation all go through `ctypes` into Win32 and COM directly. Even PNG encoding is hand-written on top of `zlib` and `struct`. The result is **v1.18.28 across 72 releases, ~14,200 lines of product code (plus 5,400 lines of tests), 397 automated tests**, and a cross-platform CI matrix. Every release that maps to a commit also carries a matching tag.
 
 > In one sentence: a desktop tool that treats *"one less dependency"* as an architectural constraint rather than an excuse.
 
